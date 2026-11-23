@@ -92,7 +92,11 @@ const ReporteriaDashboard = () => {
       });
       if (res.ok) {
         const json = await res.json();
-        setData(Array.isArray(json) ? json : []);
+        const rawList = Array.isArray(json) ? json : [];
+        const prediosConGeometria = rawList.filter(
+          item => item.predio_id !== null && item.predio_id !== undefined
+        );
+        setData(prediosConGeometria);
         setCurrentPage(1);
       }
     } catch (e) {

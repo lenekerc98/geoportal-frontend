@@ -5,7 +5,7 @@ import {
   Save, Check, AlertCircle, Loader2, Sparkles, Database,
   Layers, MapPin, Compass, Trash2, Printer
 } from 'lucide-react';
-import { MapContainer, TileLayer, Polygon, CircleMarker, Marker, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Polygon, Polyline, CircleMarker, Marker, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import proj4 from 'proj4';
 import Swal from 'sweetalert2';
@@ -14,6 +14,7 @@ import { AppContext } from '../../context/AppContext';
 import { buildTransientPredioReportData } from '../../utils/geometryUtils';
 import { detectarUbicacionCliente } from '../../utils/geoDetection';
 import { cleanCadastralCode, extractPredioAttributes } from '../../utils/cadastralUtils';
+import { createQgisRotatedTextIcon, extractInternalTextsFromPoints } from '../../utils/cadMultiGeometryUtils';
 import './ShapefileAtlasModal.css';
 
 proj4.defs("EPSG:32717", "+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs");
@@ -117,7 +118,8 @@ export default function ShapefileAtlasModal({
   onSavedPredio, 
   onCancelAll,
   initialIndex = 0,
-  fileName = "Shapefile" 
+  fileName = "Shapefile",
+  classifiedData = null
 }) {
   const { activeEmpresa, activeProyecto, user } = useContext(AppContext);
   const navigate = useNavigate();
@@ -376,7 +378,22 @@ export default function ShapefileAtlasModal({
       let initNombre = attr.nombre_posesionario || '';
       let initSector = attr.sector || '';
       let initParroquia = attr.parroquia || '';
+      let initNomPredio = attr.nombre_predio || '';
+      let initTxtInterno = attr.texto_interno || '';
+      let initTxtsJson = attr.textos_internos_json || [];
       let initClave = cleanCadastralCode(attr.cod_catastral) || '';
+
+      if ((!initNombre || !initTxtInterno) && classifiedData?.texts?.length > 0 && feat.latLngs?.length >= 3) {
+        const innerMatch = extractInternalTextsFromPoints(feat.latLngs, classifiedData.texts);
+        if (innerMatch) {
+          if (!initNombre && innerMatch.nombre_posesionario) initNombre = innerMatch.nombre_posesionario;
+          if (!initNomPredio && innerMatch.nombre_predio) initNomPredio = innerMatch.nombre_predio;
+          if (!initSector && innerMatch.sector) initSector = innerMatch.sector;
+          if (!initCedula && innerMatch.cedula) initCedula = innerMatch.cedula;
+          if (!initTxtInterno && innerMatch.texto_interno) initTxtInterno = innerMatch.texto_interno;
+          if ((!initTxtsJson || initTxtsJson.length === 0) && innerMatch.textos_internos_json) initTxtsJson = innerMatch.textos_internos_json;
+        }
+      }
 
       if (!initClave) {
         initClave = dpaPrefix || '';
@@ -394,6 +411,14 @@ export default function ShapefileAtlasModal({
         } catch (e) {}
       }
 
+      const preLinderos = Array.isArray(attr.linderos_meta) ? attr.linderos_meta : null;
+      const preLinderosMap = {};
+      if (preLinderos) {
+        preLinderos.forEach(pl => {
+          if (pl?.tramo) preLinderosMap[String(pl.tramo).trim()] = pl;
+        });
+      }
+
       const linderos = [];
       const n = (feat.vertexLabels || []).length;
       for (let i = 0; i < n; i++) {
@@ -406,12 +431,14 @@ export default function ShapefileAtlasModal({
         const vStart = feat.vertexLabels[i];
         const vEnd = feat.vertexLabels[(i + 1) % n];
 
-        // Detección automática de colindante espacial entre polígonos vecinos
-        let colindanteDetectado = '';
+        // Priorizar colindante precalculado del unificador si existe
+        const tramoStr = `${vStart} - ${vEnd}`;
+        const preMatch = preLinderos ? (preLinderosMap[tramoStr] || preLinderos[i]) : null;
+        let colindanteDetectado = (preMatch && preMatch.colindante) ? String(preMatch.colindante).trim() : '';
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
 
-        for (let j = 0; j < normalizedFeatures.length; j++) {
+        if (!colindanteDetectado) for (let j = 0; j < normalizedFeatures.length; j++) {
           if (j === idx) continue;
           const otherCoords = normalizedFeatures[j].utmCoords;
           if (!otherCoords || otherCoords.length < 2) continue;
@@ -422,13 +449,47 @@ export default function ShapefileAtlasModal({
             const ox2 = otherCoords[(k + 1) % nO][0], oy2 = otherCoords[(k + 1) % nO][1];
             const omx = (ox1 + ox2) / 2, omy = (oy1 + oy2) / 2;
             const dMid = Math.sqrt((mx - omx) ** 2 + (my - omy) ** 2);
-            if (dMid < 1.2) {
+            if (dMid < 1.5) {
               const oAttr = featureAttrs[j] || {};
-              colindanteDetectado = oAttr.nombre_posesionario || (oAttr.cod_catastral ? `Predio ${oAttr.cod_catastral}` : `Predio #${j + 1}`);
+              if (oAttr.nombre_posesionario && oAttr.nombre_posesionario !== 'SIN NOMBRE' && oAttr.nombre_posesionario !== 'S/D') {
+                colindanteDetectado = oAttr.nombre_posesionario;
+              } else if (oAttr.solar) {
+                colindanteDetectado = oAttr.solar;
+              } else if (oAttr.cod_catastral && !oAttr.cod_catastral.includes('TEMP')) {
+                colindanteDetectado = `Predio ${oAttr.cod_catastral}`;
+              } else {
+                colindanteDetectado = `Solar #${j + 1}`;
+              }
               break;
             }
           }
           if (colindanteDetectado) break;
+        }
+
+        // Si no se detectó vecino poligonal, buscar en las anotaciones de texto cercanas (capa Texto con txtangle)
+        if (!colindanteDetectado && classifiedData && classifiedData.texts && classifiedData.texts.length > 0) {
+          const dx = x2 - x1, dy = y2 - y1;
+          const segLen = Math.sqrt(dx * dx + dy * dy);
+          let bestText = '';
+          let bestDist = 35;
+          classifiedData.texts.forEach(tf => {
+            const c = tf.geometry?.coordinates;
+            if (!c) return;
+            const isUtm = Math.abs(c[0]) > 180 || Math.abs(c[1]) > 90;
+            const [tx, ty] = isUtm ? c : proj4('EPSG:4326', 'EPSG:32717', [c[0], c[1]]);
+            if (segLen > 1e-4) {
+              const u = ((tx - x1) * dx + (ty - y1) * dy) / (segLen * segLen);
+              if (u >= -0.2 && u <= 1.2) {
+                const px = x1 + u * dx, py = y1 + u * dy;
+                const d = Math.sqrt((tx - px) ** 2 + (ty - py) ** 2);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestText = tf.properties?.texto || tf._parsedText || '';
+                }
+              }
+            }
+          });
+          if (bestText) colindanteDetectado = bestText;
         }
 
         linderos.push({
@@ -445,6 +506,9 @@ export default function ShapefileAtlasModal({
         nombre_posesionario: initNombre || '',
         parroquia: initParroquia || '',
         sector: initSector || '',
+        nombre_predio: initNomPredio || '',
+        texto_interno: initTxtInterno || '',
+        textos_internos_json: initTxtsJson || [],
         posesionario_id: null,
         linderos,
         status: 'draft'
@@ -601,6 +665,9 @@ export default function ShapefileAtlasModal({
         nombre_temporal: (!finalPosId && currentDraft.nombre_posesionario) ? currentDraft.nombre_posesionario : undefined,
         parroquia: currentDraft.parroquia || undefined,
         sector: currentDraft.sector || undefined,
+        nombre_predio: currentDraft.nombre_predio || undefined,
+        texto_interno: currentDraft.texto_interno || undefined,
+        textos_internos_json: (currentDraft.textos_internos_json && currentDraft.textos_internos_json.length > 0) ? currentDraft.textos_internos_json : undefined,
         empresa_id: activeEmpresa?.id || null,
         proyecto_id: activeProyecto?.id || null,
         geom_geojson: {
@@ -718,6 +785,9 @@ export default function ShapefileAtlasModal({
           nombre_temporal: (!finalPosId && draft.nombre_posesionario) ? draft.nombre_posesionario : undefined,
           parroquia: draft.parroquia || undefined,
           sector: draft.sector || undefined,
+          nombre_predio: draft.nombre_predio || undefined,
+          texto_interno: draft.texto_interno || undefined,
+          textos_internos_json: (draft.textos_internos_json && draft.textos_internos_json.length > 0) ? draft.textos_internos_json : undefined,
           empresa_id: activeEmpresa?.id || null,
           proyecto_id: activeProyecto?.id || null,
           geom_geojson: { type: "Polygon", coordinates: [feat.utmCoords] },
@@ -763,7 +833,50 @@ export default function ShapefileAtlasModal({
     if (!normalizedFeatures || normalizedFeatures.length === 0) return;
 
     const batchList = normalizedFeatures
-      .map((feat, idx) => buildTransientPredioReportData(feat, drafts[idx] || {}, idx, fileName))
+      .map((feat, idx) => {
+        const item = buildTransientPredioReportData(feat, drafts[idx] || {}, idx, fileName);
+        if (item && classifiedData) {
+          if (classifiedData.lines) {
+            item._extraLines = classifiedData.lines.map(l => {
+              const coords = l.geometry?.coordinates || [];
+              const isUtm = coords.length > 0 && (Math.abs(coords[0][0]) > 180 || Math.abs(coords[0][1]) > 90);
+              const latLngs = coords.map(c => {
+                if (isUtm) {
+                  const pt = proj4('EPSG:32717', 'EPSG:4326', [c[0], c[1]]);
+                  return [pt[1], pt[0]];
+                }
+                return [c[1], c[0]];
+              });
+              return {
+                latLngs,
+                color: l._style?.color || '#475569',
+                weight: l._style?.weight || 2.5,
+                dashArray: l._style?.dashType === 'dashed' ? '8, 8' : (l._style?.dashType === 'dotted' ? '3, 6' : null)
+              };
+            });
+          }
+          if (classifiedData.texts) {
+            item._extraTexts = classifiedData.texts.map(t => {
+              const coords = t.geometry?.coordinates || [];
+              const isUtm = coords.length > 0 && (Math.abs(coords[0]) > 180 || Math.abs(coords[1]) > 90);
+              let latLng = [0, 0];
+              if (isUtm) {
+                const pt = proj4('EPSG:32717', 'EPSG:4326', [coords[0], coords[1]]);
+                latLng = [pt[1], pt[0]];
+              } else if (coords.length >= 2) {
+                latLng = [coords[1], coords[0]];
+              }
+              return {
+                latLng,
+                text: t.properties?.texto || t._parsedText || '',
+                angle: t.properties?.txtangle ?? t._parsedAngle ?? 0,
+                fontSize: t._parsedHeight || 10
+              };
+            });
+          }
+        }
+        return item;
+      })
       .filter(Boolean);
 
     if (batchList.length === 0) {
@@ -1065,6 +1178,42 @@ export default function ShapefileAtlasModal({
                   weight: 3
                 }} 
               />
+
+              {/* Líneas auxiliares de linderación (Capa Linderos) */}
+              {classifiedData && classifiedData.lines && classifiedData.lines.map((l, lIdx) => {
+                const coords = l.geometry?.coordinates || [];
+                const isUtm = coords.length > 0 && (Math.abs(coords[0][0]) > 180 || Math.abs(coords[0][1]) > 90);
+                const lPositions = coords.map(c => isUtm ? (() => { const pt = proj4('EPSG:32717', 'EPSG:4326', [c[0], c[1]]); return [pt[1], pt[0]]; })() : [c[1], c[0]]);
+                return (
+                  <Polyline 
+                    key={`modal-line-${lIdx}`}
+                    positions={lPositions}
+                    pathOptions={{
+                      color: l._style?.color || '#475569',
+                      weight: l._style?.weight || 2.5,
+                      dashArray: l._style?.dashType === 'dashed' ? '8, 8' : (l._style?.dashType === 'dotted' ? '3, 6' : null)
+                    }}
+                  />
+                );
+              })}
+
+              {/* Rótulos y textos rotados (Capa Texto con txtangle) */}
+              {classifiedData && classifiedData.texts && classifiedData.texts.map((t, tIdx) => {
+                const coords = t.geometry?.coordinates || [];
+                const isUtm = coords.length > 0 && (Math.abs(coords[0]) > 180 || Math.abs(coords[1]) > 90);
+                const tPos = isUtm 
+                  ? (() => { const pt = proj4('EPSG:32717', 'EPSG:4326', [coords[0], coords[1]]); return [pt[1], pt[0]]; })()
+                  : [coords[1], coords[0]];
+                const tText = t.properties?.texto || t._parsedText || '';
+                const tAngle = t.properties?.txtangle ?? t._parsedAngle ?? 0;
+                return (
+                  <Marker
+                    key={`modal-txt-${tIdx}`}
+                    position={tPos}
+                    icon={createQgisRotatedTextIcon(tText, tAngle, false, { fontSize: 10, color: '#1e293b' })}
+                  />
+                );
+              })}
 
               {/* Marcadores de vértices P01, P02... con etiquetas de texto visibles */}
               {(currentFeature?.latLngs || []).slice(0, -1).map((pt, vIdx) => (

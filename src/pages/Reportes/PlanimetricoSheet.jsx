@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { MapContainer, Polygon, Marker, GeoJSON, TileLayer, CircleMarker, useMap } from 'react-leaflet';
+import { MapContainer, Polygon, Polyline, Marker, GeoJSON, TileLayer, CircleMarker, useMap } from 'react-leaflet';
+import { createQgisRotatedTextIcon } from '../../utils/cadMultiGeometryUtils';
 import L from 'leaflet';
 import { Maximize2 } from 'lucide-react';
 import { API_URL } from '../../services/api';
@@ -610,6 +611,31 @@ export default function PlanimetricoSheet({
                       })} />
 
                       {linderosMarkers}
+
+                      {/* Lineas auxiliares de linderacion tipo QGIS */}
+                      {predio?._extraLines?.map((line, lIdx) => (
+                        <Polyline
+                          key={`extra-l-${lIdx}`}
+                          positions={line.latLngs}
+                          pathOptions={{
+                            color: line.color || '#475569',
+                            weight: line.weight || 2.5,
+                            dashArray: line.dashArray || null
+                          }}
+                        />
+                      ))}
+
+                      {/* Textos y rotulos rotados tipo QGIS (con txtangle) */}
+                      {(predio?._extraTexts || []).map((txt, tIdx) => (
+                        <Marker
+                          key={`extra-t-${tIdx}`}
+                          position={txt.latLng}
+                          icon={createQgisRotatedTextIcon(txt.text, txt.angle, false, {
+                            fontSize: txt.fontSize || 9,
+                            color: txt.color || '#1e293b'
+                          })}
+                        />
+                      ))}
 
                       <div style={{ position: 'absolute', top: '20px', right: '20px', zIndex: 1000, textAlign: 'center' }}>
                         <div style={{ width: '0', height: '0', borderLeft: '10px solid transparent', borderRight: '10px solid transparent', borderBottom: '30px solid white', filter: 'drop-shadow(0px 0px 1px black)', margin: '0 auto' }}></div>

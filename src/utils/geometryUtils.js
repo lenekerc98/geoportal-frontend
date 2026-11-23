@@ -472,7 +472,7 @@ export function buildTransientPredioReportData(featureOrNormalized, customDraft 
     const upper = k.toUpperCase();
     if (!autoCod && (upper.includes('CLAVE') || upper.includes('CATAST') || upper.includes('COD_CAT') || upper === 'CODIGO')) autoCod = val;
     if (!autoCedula && (upper.includes('CEDULA') || upper.includes('RUC') || upper.includes('IDENT') || upper === 'DNI')) autoCedula = val;
-    if (!autoNombre && (upper.includes('NOMBRE') || upper.includes('PROPIETARIO') || upper.includes('POSESION') || upper.includes('TITULAR'))) autoNombre = val;
+    if (!autoNombre && !upper.includes('PREDIO') && !upper.startsWith('NOM_PRE') && (upper.includes('NOMBRE') || upper.includes('PROPIETARIO') || upper.includes('POSESION') || upper.includes('TITULAR'))) autoNombre = val;
     if (!autoSector && (upper.includes('SECTOR') || upper.includes('RECINTO') || upper.includes('BARRIO'))) autoSector = val;
     if (!autoParroquia && (upper.includes('PARROQ') || upper.includes('CIUDAD') || upper.includes('DPA_DESPAR'))) autoParroquia = val;
   });
@@ -502,6 +502,9 @@ export function buildTransientPredioReportData(featureOrNormalized, customDraft 
       perimetro: Number(perimetro.toFixed(2)),
       sector: finalSector,
       parroquia: finalParroquia,
+      nombre_predio: customDraft.nombre_predio || props.nombre_predio || props.NOM_PREDIO || '',
+      texto_interno: customDraft.texto_interno || props.texto_interno || props.TXT_INTERN || '',
+      textos_internos_json: customDraft.textos_internos_json || props._textosInternos || props.textos_internos_json || [],
       geom_wkt,
       isTransient: true
     },

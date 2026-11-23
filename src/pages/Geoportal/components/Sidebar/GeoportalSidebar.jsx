@@ -23,7 +23,11 @@ import {
   Image,
   Target,
   Settings,
-  MapPin
+  MapPin,
+  Edit3,
+  Type,
+  Minus,
+  Table2
 } from 'lucide-react';
 import CustomLayerItem from './CustomLayerItem';
 import SectorSwitchboard from './SectorSwitchboard';
@@ -77,6 +81,17 @@ export default function GeoportalSidebar({
   toggleReferenciasSql,
   referenciasSqlData,
   loadingReferenciasSql,
+  // Capas Locales QGIS (Linderos y Texto)
+  isQgisEditing,
+  setIsQgisEditing,
+  showLocalLinderos = true,
+  setShowLocalLinderos,
+  showLocalTexts = true,
+  setShowLocalTexts,
+  qgisLinderosLines = [],
+  qgisTextoFeatures = [],
+  showLocalLinderosTable,
+  setShowLocalLinderosTable,
   // SectorSwitchboard props
   predioViewTab,
   setPredioViewTab,
@@ -630,6 +645,141 @@ export default function GeoportalSidebar({
                       <span onClick={toggleReferenciasSql} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '2px 4px' }}>
                         {showReferenciasSql ? <Eye size={18} color="#f59e0b" /> : <EyeOff size={18} color="#475569" />}
                       </span>
+                    </div>
+
+                    {/* Capa Local: Linderos (Edicion Local tipo QGIS) */}
+                    <div
+                      className={`layer-item ${showLocalLinderos ? 'active' : ''}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        borderLeft: isQgisEditing ? '3px solid #eab308' : undefined,
+                        background: isQgisEditing ? 'rgba(234, 179, 8, 0.08)' : undefined
+                      }}
+                      title="Capa Local de Linderos (Lineas y Poligonos). Haz clic en el lapiz para Conmutar Edicion estilo QGIS."
+                    >
+                      <span
+                        onClick={() => setShowLocalLinderos && setShowLocalLinderos(!showLocalLinderos)}
+                        style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1, cursor: 'pointer' }}
+                      >
+                        <Minus size={15} color={isQgisEditing ? "#eab308" : "#0284c7"} />
+                        <span style={{ fontSize: '13px', fontWeight: isQgisEditing ? 700 : 500 }}>Linderos</span>
+                        <span style={{
+                          fontSize: '10px',
+                          background: 'rgba(2, 132, 199, 0.12)',
+                          color: '#0284c7',
+                          padding: '1px 5px',
+                          borderRadius: '8px',
+                          fontWeight: 'bold'
+                        }}>
+                          Local ({qgisLinderosLines.length})
+                        </span>
+                      </span>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (setIsQgisEditing) setIsQgisEditing(!isQgisEditing);
+                          }}
+                          style={{
+                            background: isQgisEditing ? '#eab308' : 'transparent',
+                            color: isQgisEditing ? '#0f172a' : 'var(--text-muted)',
+                            border: isQgisEditing ? '1px solid #ca8a04' : '1px solid transparent',
+                            borderRadius: '4px',
+                            padding: '2px 4px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center'
+                          }}
+                          title={isQgisEditing ? "Pausar Edicion QGIS" : "Conmutar Edicion QGIS (Abrir herramienta)"}
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (setShowLocalLinderosTable) setShowLocalLinderosTable(!showLocalLinderosTable);
+                          }}
+                          style={{
+                            background: showLocalLinderosTable ? 'rgba(2, 132, 199, 0.15)' : 'transparent',
+                            color: showLocalLinderosTable ? '#0284c7' : 'var(--text-muted)',
+                            border: 'none',
+                            borderRadius: '4px',
+                            padding: '2px 4px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center'
+                          }}
+                          title="Abrir Tabla de Atributos: Linderos"
+                        >
+                          <Table2 size={14} />
+                        </button>
+                        <span
+                          onClick={() => setShowLocalLinderos && setShowLocalLinderos(!showLocalLinderos)}
+                          style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '2px 4px' }}
+                          title={showLocalLinderos ? "Ocultar Linderos locales" : "Mostrar Linderos locales"}
+                        >
+                          {showLocalLinderos ? <Eye size={17} color="#0284c7" /> : <EyeOff size={17} color="#475569" />}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Capa Local: Nombres / Texto (Rotulos con txtangle) */}
+                    <div
+                      className={`layer-item ${showLocalTexts ? 'active' : ''}`}
+                      style={{ display: 'flex', alignItems: 'center' }}
+                      title="Capa Local de Texto / Nombres (guarda texto y txtangle)"
+                    >
+                      <span
+                        onClick={() => setShowLocalTexts && setShowLocalTexts(!showLocalTexts)}
+                        style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1, cursor: 'pointer' }}
+                      >
+                        <Type size={15} color={showLocalTexts ? "#d97706" : "var(--text-muted)"} />
+                        <span style={{ fontSize: '13px' }}>Nombres / Texto</span>
+                        <span style={{
+                          fontSize: '10px',
+                          background: 'rgba(217, 119, 6, 0.12)',
+                          color: '#d97706',
+                          padding: '1px 5px',
+                          borderRadius: '8px',
+                          fontWeight: 'bold'
+                        }}>
+                          {qgisTextoFeatures.length}
+                        </span>
+                      </span>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (setIsQgisEditing) setIsQgisEditing(!isQgisEditing);
+                          }}
+                          style={{
+                            background: isQgisEditing ? '#eab308' : 'transparent',
+                            color: isQgisEditing ? '#0f172a' : 'var(--text-muted)',
+                            border: isQgisEditing ? '1px solid #ca8a04' : '1px solid transparent',
+                            borderRadius: '4px',
+                            padding: '2px 4px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center'
+                          }}
+                          title="Editar Textos y txtangle"
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                        <span
+                          onClick={() => setShowLocalTexts && setShowLocalTexts(!showLocalTexts)}
+                          style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '2px 4px' }}
+                          title={showLocalTexts ? "Ocultar Textos" : "Mostrar Textos"}
+                        >
+                          {showLocalTexts ? <Eye size={17} color="#d97706" /> : <EyeOff size={17} color="#475569" />}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )}

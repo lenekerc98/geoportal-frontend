@@ -7,12 +7,13 @@ import {
 import { MapContainer, TileLayer, Polygon, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { API_URL } from '../../services/api';
-import shp from 'shpjs';
+
 import * as XLSX from 'xlsx';
 import shpwrite from '@mapbox/shp-write';
 import proj4 from 'proj4';
 import { showSuccess } from '../../utils/swal';
 import { cleanCadastralCode } from '../../utils/cadastralUtils';
+import { classifyGeoJsonGeometries, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { AppContext } from '../../context/AppContext';
 import './ShapefileUploader.css';
 
@@ -171,6 +172,7 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
   const [renames, setRenames] = useState({});
   const [isParsing, setIsParsing] = useState(false);
   const [parsedGeoJson, setParsedGeoJson] = useState(null);
+  const [classifiedData, setClassifiedData] = useState(null);
 
   // Límites visualizer state
   const [limitePolygons, setLimitePolygons] = useState([]);
@@ -420,8 +422,12 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
       reader.onload = async (evt) => {
         try {
           const buffer = evt.target.result;
-          const geojson = await shp(buffer);
-          const normalizedGeoJson = Array.isArray(geojson) ? geojson[0] : geojson;
+          const geojson = await parseShapefileZipSafe(buffer);
+          const classified = classifyGeoJsonGeometries(geojson);
+          setClassifiedData(classified);
+          const normalizedGeoJson = (classified.polygons && classified.polygons.length > 0)
+            ? { type: 'FeatureCollection', features: classified.polygons }
+            : (Array.isArray(geojson) ? geojson[0] : geojson);
           const rawFeatures = (normalizedGeoJson && normalizedGeoJson.features) ? normalizedGeoJson.features : [];
 
           // Normalizar atributos numéricos/científicos para tratarlos 100% como texto
@@ -458,7 +464,7 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
                if (k.includes('CEDULA') || k === 'NUMERO_IDE' || k.includes('IDENT') || k.includes('DNI') || k.includes('RUC')) {
                  newMap.cedula = c.original;
                }
-               if (k.includes('NOMBRE') || k === 'NOMBRE_PRO' || k.includes('PROP') || k.includes('TITUL') || k.includes('DUENO') || k === 'PROPIETRIO') {
+               if (!k.includes('PREDIO') && !k.startsWith('NOM_PRE') && (k.includes('NOMBRE') || k === 'NOMBRE_PRO' || k.includes('PROP') || k.includes('TITUL') || k.includes('DUENO') || k === 'PROPIETRIO')) {
                  newMap.nombre_posesionario = c.original;
                }
                if (k.includes('CLAVE') || k.includes('CATAST') || k.includes('COD_CAT') || k.includes('NUMERO_PRO') || k === 'COD_PREDIO' || k === 'PREDIO' || k === 'CODIGO' || k.startsWith('CLV_') || k === 'NUM_PREDIO') {
@@ -1087,7 +1093,7 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
 
   const handleVisualizarTemporal = () => {
     if (parsedGeoJson && onAddTemporalLayer) {
-      onAddTemporalLayer(parsedGeoJson, file.name || 'Capa Temporal');
+      onAddTemporalLayer(parsedGeoJson, file.name || 'Capa Temporal', classifiedData);
       onClose();
     }
   };
@@ -1297,6 +1303,43 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
             </div>
 
             {isParsing && <div style={{textAlign: 'center', margin: '20px 0'}}><Loader2 className="spin" size={24} /> Analizando archivo (Shapefile / Excel)...</div>}
+
+            {/* Resumen de Geometrias Clasificadas (Poligonos, Linderos, Textos, Vertices) */}
+            {classifiedData && !isParsing && (
+              <div style={{
+                background: 'rgba(37, 99, 235, 0.05)',
+                border: '1px solid rgba(37, 99, 235, 0.25)',
+                borderRadius: '8px',
+                padding: '12px 16px',
+                marginBottom: '18px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '12px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Layers size={18} color="#2563eb" />
+                  <span style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-main)' }}>
+                    Geometrias Detectadas (Tipo QGIS):
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', fontSize: '12px' }}>
+                  <span style={{ background: '#dcfce7', color: '#166534', padding: '3px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                    Poligonos (Predios): {classifiedData.layerSummary?.poligonosCount || 0}
+                  </span>
+                  <span style={{ background: '#e0f2fe', color: '#0369a1', padding: '3px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                    Lineas (Linderos): {classifiedData.layerSummary?.linesCount || 0}
+                  </span>
+                  <span style={{ background: '#fef3c7', color: '#92400e', padding: '3px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                    Textos (con txtangle): {classifiedData.layerSummary?.textsCount || 0}
+                  </span>
+                  <span style={{ background: '#f1f5f9', color: '#475569', padding: '3px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                    Puntos / Vertices: {classifiedData.layerSummary?.pointsCount || 0}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {(importType === 'capa_adicional' || importType === 'limite_cantonal' || importType === 'limite_parroquial') && file && !isParsing && (
               <div className="form-group" style={{marginBottom: '20px', background: 'var(--bg-lighter)', padding: '15px', borderRadius: '8px'}}>
@@ -2286,7 +2329,7 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
                 className="btn-secondary" 
                 onClick={() => {
                   if (parsedGeoJson) {
-                    onOpenAtlasWithoutDB(parsedGeoJson, nombreCapa || (file ? file.name.replace(/\.(zip|xlsx|xls|csv)$/i, '') : 'Capa Temporal'));
+                    onOpenAtlasWithoutDB(parsedGeoJson, nombreCapa || (file ? file.name.replace(/\.(zip|xlsx|xls|csv)$/i, '') : 'Capa Temporal'), classifiedData);
                     onClose();
                   }
                 }} 

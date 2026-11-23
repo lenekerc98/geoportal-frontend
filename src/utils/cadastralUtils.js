@@ -102,12 +102,15 @@ export function extractPredioAttributes(props = {}) {
     }
 
     // 3. Propietario / Posesionario
-    const isNombreKey = upper.includes('NOMBRE') || 
+    const isNombreKey = !upper.includes('PREDIO') &&
+                        !upper.startsWith('NOMBRE_PRE') &&
+                        !upper.startsWith('NOM_PRE') &&
+                        (upper.includes('NOMBRE') || 
                         upper.includes('PROPIETARIO') || 
                         upper.includes('POSESION') || 
                         upper.includes('TITULAR') || 
                         upper.includes('DUENO') ||
-                        upper === 'PROPIETRIO';
+                        upper === 'PROPIETRIO');
     if (isNombreKey && !nombre_posesionario && !/^\d+$/.test(val)) {
       nombre_posesionario = val;
     }
@@ -170,7 +173,11 @@ export function extractPredioAttributes(props = {}) {
     cedula,
     nombre_posesionario,
     sector,
-    parroquia
+    parroquia,
+    nombre_predio: String(props.nombre_predio || props.NOM_PREDIO || props.NOMBRE_PRE || '').trim(),
+    texto_interno: String(props.texto_interno || props.TXT_INTERN || props.TEXTO_INTE || '').trim(),
+    textos_internos_json: props._textosInternos || props.textos_internos_json || [],
+    linderos_meta: props._linderosMeta || null
   };
 }
 

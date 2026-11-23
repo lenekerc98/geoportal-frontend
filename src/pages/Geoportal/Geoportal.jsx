@@ -4,10 +4,10 @@ import Swal from 'sweetalert2';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, GeoJSON, ScaleControl, useMapEvents, useMap, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
 import L from 'leaflet';
-import { Plus, Maximize, Search, Save, Layers, Target, Eye, EyeOff, Trash2, X, Download, User, TableProperties, MousePointer2, UploadCloud, Loader2, FolderSearch, AlertCircle, CheckCircle2, Ruler, Edit, Menu, Navigation, ChevronDown, ChevronRight, DownloadCloud, Upload, ZoomIn, ZoomOut, Scan, Hexagon, Minus, MapPin, Clock, Database, Image, Map, Settings, Info, Boxes, Check, Sparkles, FileSpreadsheet, Scissors, RotateCw, FileText, Shield, ShieldAlert, Square, Palette, Sliders, MoreVertical } from 'lucide-react';
+import { Plus, Maximize, Search, Save, Layers, Target, Eye, EyeOff, Trash2, X, Download, User, TableProperties, MousePointer2, UploadCloud, Loader2, FolderSearch, AlertCircle, CheckCircle2, Ruler, Edit, Menu, Navigation, ChevronDown, ChevronRight, DownloadCloud, Upload, ZoomIn, ZoomOut, Scan, Hexagon, Minus, MapPin, Clock, Database, Image, Map, Settings, Info, Boxes, Check, Sparkles, FileSpreadsheet, Scissors, RotateCw, FileText, Shield, ShieldAlert, Square, Palette, Sliders, MoreVertical , Edit3 } from 'lucide-react';
 import proj4 from 'proj4';
 import shpwrite from '@mapbox/shp-write';
-import shp from 'shpjs';
+
 import * as XLSX from 'xlsx';
 import { API_URL } from '../../services/api';
 import { getOfflinePredios, saveOfflinePredio, removeOfflinePredio, getOfflinePrediosCount } from '../../services/offlineDB';
@@ -24,6 +24,8 @@ import S3BrowserModal from '../../components/S3BrowserModal';
 import ShapefileUploader from '../../components/MapViewer/ShapefileUploader';
 import SplitPolygonTool from '../../components/MapViewer/SplitPolygonTool';
 import SplitPredioModal from '../../components/MapViewer/SplitPredioModal';
+import QgisLinderosEditor from '../../components/MapViewer/QgisLinderosEditor';
+import { classifyGeoJsonGeometries, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { detectarUbicacionCliente } from '../../utils/geoDetection';
 import { buildTransientPredioReportData } from '../../utils/geometryUtils';
 import { cleanCadastralCode } from '../../utils/cadastralUtils';
@@ -171,6 +173,17 @@ export default function Geoportal() {
   const [activeCapasAdicionales, setActiveCapasAdicionales] = useState({});
   const [temporalLayers, setTemporalLayers] = useState([]);
   const [activeTemporalLayers, setActiveTemporalLayers] = useState({});
+
+  // Capa Linderos y Texto con edicion estilo QGIS (100% Local)
+  const [isQgisEditing, setIsQgisEditing] = useState(false);
+  const [qgisLinderosLines, setQgisLinderosLines] = useState([]);
+  const [qgisTextoFeatures, setQgisTextoFeatures] = useState([]);
+  const [qgisPrediosPolygons, setQgisPrediosPolygons] = useState([]);
+  const [qgisActiveLayerName, setQgisActiveLayerName] = useState('Linderos');
+  const [atlasClassifiedData, setAtlasClassifiedData] = useState(null);
+  const [showLocalLinderos, setShowLocalLinderos] = useState(true);
+  const [showLocalTexts, setShowLocalTexts] = useState(true);
+  const [showLocalLinderosTable, setShowLocalLinderosTable] = useState(false);
   const [layerStyles, setLayerStyles] = useState({});
   const [shapefileInitialType, setShapefileInitialType] = useState('catastro_base');
   const [activeStylePopover, setActiveStylePopover] = useState(null);
@@ -285,16 +298,35 @@ export default function Geoportal() {
     }
   };
 
-  const handleAddTemporalLayer = async (geojson, name) => {
+  const handleAddTemporalLayer = async (geojson, name, classifiedData = null) => {
     const id = `temp_${Date.now()}`;
     const color = `#${Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')}`;
-    const layer = { id, name, geojson, color };
+    
+    // Si viene informacion clasificada tipo QGIS (Lineas, Textos con txtangle, Poligonos)
+    if (classifiedData) {
+      if (classifiedData.lines && classifiedData.lines.length > 0) setQgisLinderosLines(classifiedData.lines);
+      if (classifiedData.texts && classifiedData.texts.length > 0) setQgisTextoFeatures(classifiedData.texts);
+      if (classifiedData.polygons && classifiedData.polygons.length > 0 && classifiedData.polygons.length <= 150) {
+        setQgisPrediosPolygons(classifiedData.polygons);
+      }
+      setQgisActiveLayerName(name || "Linderos");
+      setIsQgisEditing(true);
+    }
+
+    const layer = { 
+      id, 
+      name: name || "Linderos", 
+      geojson, 
+      color,
+      classifiedData: classifiedData || null,
+      isQgisLayer: !!classifiedData
+    };
 
     try {
       await saveTemporalLayer(layer);
       setTemporalLayers(prev => [...prev, layer]);
       setActiveTemporalLayers(prev => ({ ...prev, [id]: true }));
-      setToastMsg({ type: 'success', title: 'Capa Temporal', message: `Capa "${name}" guardada localmente.` });
+      setToastMsg({ type: 'success', title: 'Capa Linderos', message: `Capa "${name || 'Linderos'}" guardada localmente.` });
     } catch (e) {
       console.error("Error guardando capa temporal", e);
       setToastMsg({ type: 'error', title: 'Error', message: 'No se pudo guardar la capa temporal.' });
@@ -306,7 +338,15 @@ export default function Geoportal() {
       if (layers && layers.length > 0) {
         setTemporalLayers(layers);
         const activeMap = {};
-        layers.forEach(l => activeMap[l.id] = true);
+        layers.forEach(l => {
+          activeMap[l.id] = true;
+          if (l.isQgisLayer && l.classifiedData) {
+            if (l.classifiedData.lines?.length) setQgisLinderosLines(l.classifiedData.lines);
+            if (l.classifiedData.texts?.length) setQgisTextoFeatures(l.classifiedData.texts);
+            if (l.classifiedData.polygons?.length) setQgisPrediosPolygons(l.classifiedData.polygons);
+            if (l.name) setQgisActiveLayerName(l.name);
+          }
+        });
         setActiveTemporalLayers(activeMap);
       }
     }).catch(console.error);
@@ -1127,7 +1167,7 @@ export default function Geoportal() {
           };
         } else {
           const buffer = evt.target.result;
-          geojson = await shp(buffer);
+          geojson = await parseShapefileZipSafe(buffer);
           const normalizedGeo = Array.isArray(geojson) ? geojson[0] : geojson;
           if (normalizedGeo && normalizedGeo.features) {
             normalizedGeo.features.forEach(feat => {
@@ -3874,6 +3914,36 @@ export default function Geoportal() {
 
           <div className="dock-divider"></div>
 
+          {/* Boton Lapiz Amarillo: Conmutar Edicion tipo QGIS */}
+          <button
+            onClick={() => {
+              const nextState = !isQgisEditing;
+              setIsQgisEditing(nextState);
+              if (nextState && qgisPrediosPolygons.length === 0 && qgisLinderosLines.length === 0 && qgisTextoFeatures.length === 0 && temporalLayers.length > 0) {
+                const activeFcs = temporalLayers.filter(l => activeTemporalLayers[l.id] && l.geojson);
+                if (activeFcs.length > 0) {
+                  const classified = classifyGeoJsonGeometries(activeFcs.map(l => l.geojson));
+                  if (classified.lines.length > 0) setQgisLinderosLines(classified.lines);
+                  if (classified.texts.length > 0) setQgisTextoFeatures(classified.texts);
+                  if (classified.polygons.length > 0 && classified.polygons.length <= 150) {
+                    setQgisPrediosPolygons(classified.polygons);
+                  }
+                  setToastMsg({ type: 'info', title: 'Edición QGIS', message: 'Capas temporales cargadas en el editor de Linderos.' });
+                }
+              }
+            }}
+            className={`dock-button ${isQgisEditing ? 'active' : ''}`}
+            style={{
+              color: isQgisEditing ? '#eab308' : 'inherit',
+              borderBottom: isQgisEditing ? '2.5px solid #eab308' : 'none'
+            }}
+            title={isQgisEditing ? "Pausar Edición QGIS (Bloquear geometrías)" : "Conmutar Edición tipo QGIS (Linderos, Textos y Vértices)"}
+          >
+            <Edit3 size={18} /> <span className="dock-button-text">Edición</span>
+          </button>
+
+          <div className="dock-divider"></div>
+
           <button
             onClick={() => { setIsMeasuring(!isMeasuring); setIsAddingPredio(false); setIsDrawingPredio(false); setIsSnapped(false); setMeasurePoints([]); setMousePos(null); }}
             className={`dock-button medir ${isMeasuring ? 'active' : ''}`}
@@ -3990,6 +4060,16 @@ export default function Geoportal() {
           toggleReferenciasSql={toggleReferenciasSql}
           referenciasSqlData={referenciasSqlData}
           loadingReferenciasSql={loadingReferenciasSql}
+          isQgisEditing={isQgisEditing}
+          setIsQgisEditing={setIsQgisEditing}
+          showLocalLinderos={showLocalLinderos}
+          setShowLocalLinderos={setShowLocalLinderos}
+          showLocalTexts={showLocalTexts}
+          setShowLocalTexts={setShowLocalTexts}
+          qgisLinderosLines={qgisLinderosLines}
+          qgisTextoFeatures={qgisTextoFeatures}
+          showLocalLinderosTable={showLocalLinderosTable}
+          setShowLocalLinderosTable={setShowLocalLinderosTable}
           predioViewTab={predioViewTab}
           setPredioViewTab={setPredioViewTab}
           availableSectors={availableSectors}
@@ -4080,6 +4160,66 @@ export default function Geoportal() {
           setMeasurePoints={setMeasurePoints}
           setMousePos={setMousePos}
         />
+
+        {/* Editor Vectorial de Linderos y Textos con txtangle tipo QGIS */}
+        {(isQgisEditing || qgisLinderosLines.length > 0 || qgisTextoFeatures.length > 0 || qgisPrediosPolygons.length > 0 || showLocalLinderosTable) && (
+          <QgisLinderosEditor
+            isEditing={isQgisEditing}
+            onToggleEditing={() => setIsQgisEditing(!isQgisEditing)}
+            onCloseBar={() => setIsQgisEditing(false)}
+            linderosLines={qgisLinderosLines}
+            onUpdateLines={setQgisLinderosLines}
+            textoFeatures={qgisTextoFeatures}
+            onUpdateTexts={setQgisTextoFeatures}
+            prediosPolygons={qgisPrediosPolygons}
+            onUpdatePredios={setQgisPrediosPolygons}
+            layerName={qgisActiveLayerName}
+            showLinderos={showLocalLinderos}
+            showTexts={showLocalTexts}
+            externalShowTable={showLocalLinderosTable}
+            setExternalShowTable={setShowLocalLinderosTable}
+            onOpenAtlas={() => {
+              let targetPolygons = [...qgisPrediosPolygons];
+              // Fallback 1: predio seleccionado actualmente en el mapa oficial
+              if (targetPolygons.length === 0 && selectedPredioId && prediosData?.features) {
+                const match = prediosData.features.find(f => String(f.properties?.id) === String(selectedPredioId));
+                if (match) targetPolygons = [match];
+              }
+              // Fallback 2: capas temporales activas
+              if (targetPolygons.length === 0 && temporalLayers.length > 0) {
+                temporalLayers.forEach(tl => {
+                  if (activeTemporalLayers[tl.id] && tl.geojson?.features) {
+                    const polys = tl.geojson.features.filter(f => f.geometry?.type?.includes('Polygon'));
+                    targetPolygons.push(...polys);
+                  }
+                });
+              }
+              // Fallback 3: polígonos dibujados manualmente (freeDrawings)
+              if (targetPolygons.length === 0 && freeDrawings.some(d => d.type === 'Polygon')) {
+                const fdPolys = freeDrawings.filter(d => d.type === 'Polygon').map((d, idx) => {
+                  const ring = d.positions.map(p => [p.lng ?? p[1], p.lat ?? p[0]]);
+                  if (ring.length > 2) ring.push(ring[0]);
+                  return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: { nombre: `Poligono Dibujado #${idx + 1}` } };
+                });
+                targetPolygons.push(...fdPolys);
+              }
+
+              if (targetPolygons.length > 0) {
+                setAtlasInitialIndex(0);
+                setAtlasFileName(qgisActiveLayerName || 'Linderos');
+                setImportedShapes({ type: 'FeatureCollection', features: targetPolygons });
+                setAtlasClassifiedData({
+                  polygons: targetPolygons,
+                  lines: qgisLinderosLines,
+                  texts: qgisTextoFeatures
+                });
+                setShowAtlasModal(true);
+              } else {
+                Swal.fire('Sin polígonos', 'Sube un Shapefile (.zip) desde el botón "Subir Shape" de esta barra, o dibuja un "+ Polígono" / selecciona un predio en el mapa para abrir en Atlas.', 'info');
+              }
+            }}
+          />
+        )}
 
         {!isMapActionActive && (
           <MapContextMenu
@@ -5252,6 +5392,7 @@ export default function Geoportal() {
           geoJsonData={importedShapes}
           fileName={atlasFileName || "Capa Adicional"}
           initialIndex={atlasInitialIndex}
+          classifiedData={atlasClassifiedData || (qgisLinderosLines.length || qgisTextoFeatures.length ? { lines: qgisLinderosLines, texts: qgisTextoFeatures, polygons: qgisPrediosPolygons } : null)}
           onClose={() => setShowAtlasModal(false)}
           onCancelAll={handleCancelTempShapes}
           onSavedPredio={(savedInfo) => {
@@ -5322,10 +5463,13 @@ export default function Geoportal() {
           authToken={authToken}
           user={currentUser}
           onAddTemporalLayer={handleAddTemporalLayer}
-          onOpenAtlasWithoutDB={(geojson, layerTitle) => {
+          onOpenAtlasWithoutDB={(geojson, layerTitle, classifiedData = null) => {
             setAtlasInitialIndex(0);
             setAtlasFileName(layerTitle || 'Capa Temporal');
             setImportedShapes(geojson);
+            if (classifiedData) {
+              setAtlasClassifiedData(classifiedData);
+            }
             setShowImportedShapes(true);
             setShowAtlasModal(true);
           }}
