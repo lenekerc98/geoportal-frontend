@@ -29,7 +29,22 @@ Plataforma web **GIS (Sistema de Información Geográfica)** de alto rendimiento
 
 ---
 
-## 🏗️ Arquitectura de Componentes
+## 🏗️ Diagrama de Arquitectura & Componentes
+
+```mermaid
+flowchart LR
+    U["Usuario Técnico / Campo"] --> UI["React 19 + Vite PWA"]
+    subgraph Client["Motor GIS en Navegador"]
+        UI --> MAP["Leaflet + QgisCanvasLayers"]
+        MAP --> EDIT["Editor Topológico (Draw / Split / Linderos)"]
+        EDIT --> GEO["Turf.js + Proj4 (Geodesia / CRS)"]
+        UI --> IO["Parsers Locales (Shapefile .zip / CAD .dxf / Excel)"]
+        UI --> IDB[("IndexedDB Offline Cache")]
+    end
+    UI -->|"REST / GeoJSON"| API["geoportal-backend (FastAPI)"]
+    API --> PG[("PostgreSQL / PostGIS")]
+    API --> S3[("AWS S3 Ortofotos")]
+```
 
 ```text
 src/
