@@ -31,28 +31,11 @@ import { detectarUbicacionCliente } from '../../utils/geoDetection';
 import { buildTransientPredioReportData } from '../../utils/geometryUtils';
 import { cleanCadastralCode } from '../../utils/cadastralUtils';
 
-// Prevención definitiva de TypeError: Cannot read properties of null (reading '_leaflet_pos') en Leaflet
-if (typeof window !== 'undefined' && L && L.Popup && L.Popup.prototype._adjustPan) {
-  const origAdjustPan = L.Popup.prototype._adjustPan;
-  L.Popup.prototype._adjustPan = function (...args) {
-    if (!this._container || !this._map) return;
-    try {
-      return origAdjustPan.apply(this, args);
-    } catch (err) {
-      // Evitar crash si el popup se desmonta o se cierra durante una animación de mapa
-      return;
-    }
-  };
-}
-
-const getGeometryIcon = (tipo) => {
-  if (!tipo) return <Layers size={14} style={{ marginRight: '6px', color: 'var(--text-muted)' }} />;
-  const t = tipo.toUpperCase();
-  if (t.includes('POLYGON')) return <Hexagon size={14} style={{ marginRight: '6px', color: '#10b981' }} />;
-  if (t.includes('LINE')) return <Minus size={14} style={{ marginRight: '6px', color: '#3b82f6' }} />;
-  if (t.includes('POINT')) return <MapPin size={14} style={{ marginRight: '6px', color: '#ef4444' }} />;
-  return <Layers size={14} style={{ marginRight: '6px', color: 'var(--text-muted)' }} />;
-};
+import './utils/mapSetup';
+import {
+  ensurePredioPopup, buildPoligonoImportadoPopupHtml, buildVerticePopupHtml, buildReferenciaSqlPopupHtml,
+  buildCapaAdicionalPopupHtml, buildCapaTemporalPopupHtml, buildOrtofotoPopupHtml,
+} from './utils/popupHtml';
 
 import InteractiveZoomHandler from './components/Map/InteractiveZoomHandler';
 
@@ -67,47 +50,11 @@ import FeatureContextMenuComponent, { getFeatureDisplayName } from './components
 
 import FreeDrawHandler from './components/Map/FreeDrawHandler';
 
-// Define UTM Zone 17S
-proj4.defs("EPSG:32717", "+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs");
-
 import { FeatureEditor, PredioVertexEditor } from './components/Map/FeatureEditor';
 import SidebarContextMenu from './components/Sidebar/SidebarContextMenu';
 import GeoportalSidebar from './components/Sidebar/GeoportalSidebar';
+import MapDock from './components/Toolbars/MapDock';
 import { usePermisos } from '../../utils/permisos';
-
-// Funciones optimizadas para popups bajo demanda (Lazy Popups) para reducir uso de RAM
-const buildPredioPopupHtml = (properties = {}) => {
-  const { id, cod_catastral, area_ha, nombre_posesionario, isOffline } = properties;
-  return `
-    <div style="font-family: Inter, sans-serif;">
-      ${isOffline ? `
-        <div style="background: #fef3c7; color: #b45309; padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-bottom: 8px; display: inline-block;">
-          ⚠️ PREDIO OFFLINE (Memoria Teléfono)
-        </div>
-      ` : ''}
-      <h4 style="margin:0 0 5px 0; color: #1e293b;">Código: ${escapeHtml(cod_catastral || 'Pendiente')}</h4>
-      <p style="margin:0 0 5px 0; font-size: 13px;"><b>Área:</b> ${area_ha ? Number(area_ha).toFixed(2) + ' ha' : 'Calculando...'}</p>
-      <p style="margin:0; font-size: 13px;"><b>Propietario:</b> ${escapeHtml(nombre_posesionario || 'Sin registrar')}</p>
-      ${isOffline ? `<p style="margin: 6px 0 0 0; font-size: 11px; color: #d97706; font-weight: 500;">Se subirá a la base de datos central al recuperar internet.</p>` : ''}
-      <button
-        type="button"
-        data-popup-action="open-predio-table"
-        data-predio-id="${escapeHtml(id)}"
-        style="margin-top: 8px; width: 100%; background: #2563eb; color: #ffffff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; box-shadow: 0 2px 4px rgba(37,99,235,0.25);"
-      >
-        📋 Ver Tabla de Atributos
-      </button>
-    </div>
-  `;
-};
-
-const ensurePredioPopup = (layer, feature) => {
-  if (!layer || !feature) return;
-  if (layer.getPopup && layer.getPopup()) return;
-  if (layer.bindPopup && feature.properties) {
-    layer.bindPopup(buildPredioPopupHtml(feature.properties), { autoPan: false });
-  }
-};
 
 export default function Geoportal() {
   const navigate = useNavigate();
@@ -5068,165 +5015,74 @@ export default function Geoportal() {
         )}
 
         {/* PREMIUM FLOATING TOOLBAR DOCK */}
-        <div className="floating-dock">
-          <button
-            onClick={() => { setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false); setZoomMode(null); }}
-            className={`dock-button navegar ${(!isMeasuring && !isAddingPredio && !isDrawingPredio && !zoomMode) ? 'active' : ''}`}
-            title="Navegar por el mapa (Modo estándar)"
-          >
-            <MousePointer2 size={18} /> <span className="dock-button-text">Navegar</span>
-          </button>
-
-          <div className="dock-divider"></div>
-
-          <button
-            onClick={() => {
-              setZoomMode(zoomMode === 'in' ? null : 'in');
-              setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false);
-            }}
-            className={`dock-button ${zoomMode === 'in' ? 'active' : ''}`}
-            title="Acercar (Zoom In - Haga clic o dibuje un recuadro)"
-          >
-            <ZoomIn size={18} />
-          </button>
-          <button
-            onClick={() => {
-              setZoomMode(zoomMode === 'out' ? null : 'out');
-              setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false);
-            }}
-            className={`dock-button ${zoomMode === 'out' ? 'active' : ''}`}
-            title="Alejar (Zoom Out - Haga clic)"
-          >
-            <ZoomOut size={18} />
-          </button>
-
-          <div className="dock-divider"></div>
-
-          {can('crear_predio') && (<>
-          <button
-            onClick={() => {
-              startUnifiedPolygonDrawing('predio');
-              setToastMsg({
-                type: 'info',
-                title: 'Dibujo de Predio Activo',
-                message: 'Haz clic en el mapa para marcar los vértices (Ctrl+Z para deshacer). Doble clic o Enter para finalizar.'
-              });
-            }}
-            className={`dock-button agregar ${(isAddingPredio || (isDrawingPredio && drawPolygonTarget !== 'free')) ? 'active' : ''}`}
-            title="Dibujar predio en el mapa (Doble clic o Enter para finalizar y abrir formulario)"
-          >
-            <Plus size={18} /> <span className="dock-button-text">Agregar Predio</span>
-          </button>
-
-          <button
-            onClick={() => handleGeneratePredioAtPoint(null, 20)}
-            className="dock-button"
-            title="Crear un predio base (20x20m) en mi posición satelital GPS actual"
-            style={{ color: '#10b981' }}
-          >
-            <MapPin size={18} /> <span className="dock-button-text">Predio GPS</span>
-          </button>
-          </>)}
-
-          <div className="dock-divider"></div>
-
-          {can('fraccionar_predio') && (<>
-          <button
-            onClick={handleStartFraccionamiento}
-            className={`dock-button fraccionar ${isSplittingPredio ? 'active' : ''}`}
-            title="Fraccionar / Desmembrar Lote (Seleccione un lote en el mapa)"
-          >
-            <Scissors size={18} /> <span className="dock-button-text">Fraccionar</span>
-          </button>
-          </>)}
-
-          <div className="dock-divider"></div>
-
-          {/* Boton Lapiz Amarillo: Conmutar Edicion tipo QGIS */}
-          {can('edicion_qgis') && (<>
-          <button
-            onClick={() => {
-              const nextState = !isQgisEditing;
-              if (!nextState) {
-                requestSetQgisEditing(false);
-                return;
-              }
-              setIsQgisEditing(nextState);
-              if (nextState && qgisPrediosPolygons.length === 0 && qgisLinderosLines.length === 0 && qgisTextoFeatures.length === 0 && temporalLayers.length > 0) {
-                const activeFcs = temporalLayers.filter(l => activeTemporalLayers[l.id] && l.geojson);
-                if (activeFcs.length > 0) {
-                  const classified = classifyGeoJsonGeometries(activeFcs.map(l => l.geojson));
-                  if (classified.lines.length > 0) setQgisLinderosLines(classified.lines);
-                  if (classified.texts.length > 0) setQgisTextoFeatures(classified.texts);
-                  if (classified.polygons.length > 0 && classified.polygons.length <= 150) {
-                    setQgisPrediosPolygons(classified.polygons);
-                  }
-                  setToastMsg({ type: 'info', title: 'Edición QGIS', message: 'Capas temporales cargadas en el editor de Linderos.' });
+        <MapDock
+          can={can}
+          zoomMode={zoomMode}
+          isNavegando={!isMeasuring && !isAddingPredio && !isDrawingPredio && !zoomMode}
+          isAgregandoPredio={isAddingPredio || (isDrawingPredio && drawPolygonTarget !== 'free')}
+          isSplittingPredio={isSplittingPredio}
+          isQgisEditing={isQgisEditing}
+          isMeasuring={isMeasuring}
+          isLocating={!!userLocation}
+          hasActiveAction={hasActiveAction}
+          onNavegar={() => { setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false); setZoomMode(null); }}
+          onZoomIn={() => {
+            setZoomMode(zoomMode === 'in' ? null : 'in');
+            setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false);
+          }}
+          onZoomOut={() => {
+            setZoomMode(zoomMode === 'out' ? null : 'out');
+            setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false);
+          }}
+          onAgregarPredio={() => {
+            startUnifiedPolygonDrawing('predio');
+            setToastMsg({
+              type: 'info',
+              title: 'Dibujo de Predio Activo',
+              message: 'Haz clic en el mapa para marcar los vértices (Ctrl+Z para deshacer). Doble clic o Enter para finalizar.'
+            });
+          }}
+          onPredioGps={() => handleGeneratePredioAtPoint(null, 20)}
+          onFraccionar={handleStartFraccionamiento}
+          onToggleQgis={() => {
+            const nextState = !isQgisEditing;
+            if (!nextState) {
+              requestSetQgisEditing(false);
+              return;
+            }
+            setIsQgisEditing(nextState);
+            if (nextState && qgisPrediosPolygons.length === 0 && qgisLinderosLines.length === 0 && qgisTextoFeatures.length === 0 && temporalLayers.length > 0) {
+              const activeFcs = temporalLayers.filter(l => activeTemporalLayers[l.id] && l.geojson);
+              if (activeFcs.length > 0) {
+                const classified = classifyGeoJsonGeometries(activeFcs.map(l => l.geojson));
+                if (classified.lines.length > 0) setQgisLinderosLines(classified.lines);
+                if (classified.texts.length > 0) setQgisTextoFeatures(classified.texts);
+                if (classified.polygons.length > 0 && classified.polygons.length <= 150) {
+                  setQgisPrediosPolygons(classified.polygons);
                 }
+                setToastMsg({ type: 'info', title: 'Edición QGIS', message: 'Capas temporales cargadas en el editor de Linderos.' });
               }
-            }}
-            className={`dock-button ${isQgisEditing ? 'active' : ''}`}
-            style={{
-              color: isQgisEditing ? '#eab308' : 'inherit',
-              borderBottom: isQgisEditing ? '2.5px solid #eab308' : 'none'
-            }}
-            title={isQgisEditing ? "Pausar Edición QGIS (Bloquear geometrías)" : "Conmutar Edición tipo QGIS (Linderos, Textos y Vértices)"}
-          >
-            <Edit3 size={18} /> <span className="dock-button-text">Edición</span>
-          </button>
-          </>)}
-
-          <div className="dock-divider"></div>
-
-          <button
-            onClick={() => { setIsMeasuring(!isMeasuring); setIsAddingPredio(false); setIsDrawingPredio(false); setIsSnapped(false); setMeasurePoints([]); setMousePos(null); }}
-            className={`dock-button medir ${isMeasuring ? 'active' : ''}`}
-            title="Medir distancias en el mapa"
-          >
-            <Ruler size={18} /> <span className="dock-button-text">Medir</span>
-          </button>
-
-          <div className="dock-divider"></div>
-
-          <button
-            onClick={() => {
-              if (map) {
-                // Alternar rastreo
-                if (window.isTrackingLocation) {
-                  map.stopLocate();
-                  window.isTrackingLocation = false;
-                  setUserLocation(null);
-                  window.hasShownLocationToast = false;
-                  setToastMsg({ type: 'info', title: 'Rastreo Detenido', message: 'Se ha detenido el seguimiento de tu ubicación.' });
-                } else {
-                  window.isFirstLocationFound = false; // Reset flag
-                  map.locate({ setView: false, maxZoom: 18, enableHighAccuracy: true, watch: true });
-                  window.isTrackingLocation = true;
-                }
+            }
+          }}
+          onMedir={() => { setIsMeasuring(!isMeasuring); setIsAddingPredio(false); setIsDrawingPredio(false); setIsSnapped(false); setMeasurePoints([]); setMousePos(null); }}
+          onUbicacion={() => {
+            if (map) {
+              // Alternar rastreo
+              if (window.isTrackingLocation) {
+                map.stopLocate();
+                window.isTrackingLocation = false;
+                setUserLocation(null);
+                window.hasShownLocationToast = false;
+                setToastMsg({ type: 'info', title: 'Rastreo Detenido', message: 'Se ha detenido el seguimiento de tu ubicación.' });
+              } else {
+                window.isFirstLocationFound = false; // Reset flag
+                map.locate({ setView: false, maxZoom: 18, enableHighAccuracy: true, watch: true });
+                window.isTrackingLocation = true;
               }
-            }}
-            className={`dock-button ubicacion ${userLocation ? 'active' : ''}`}
-            title="Mi Ubicación GPS (Rastreo en tiempo real)"
-          >
-            <Navigation size={18} /> <span className="dock-button-text">Mi Ubicación</span>
-          </button>
-
-          <div className="dock-divider"></div>
-
-          <button
-            onClick={handleCancelAllActions}
-            className={`dock-button cancelar-esc ${hasActiveAction ? 'active-warning' : ''}`}
-            title="Cancelar cualquier acción o herramienta activa (Tecla Esc)"
-            style={{
-              border: hasActiveAction ? '1px solid #ef4444' : '1px solid rgba(239, 68, 68, 0.3)',
-              color: hasActiveAction ? '#ffffff' : '#f87171',
-              background: hasActiveAction ? '#ef4444' : 'rgba(239, 68, 68, 0.1)',
-              fontWeight: '700'
-            }}
-          >
-            <X size={18} /> <span className="dock-button-text">Esc</span>
-          </button>
-        </div>
+            }
+          }}
+          onCancelar={handleCancelAllActions}
+        />
 
 
 
@@ -6411,12 +6267,7 @@ export default function Geoportal() {
                   }
                   return;
                 }
-                layer.bindPopup(`
-                  <div style="font-family: Inter, sans-serif;">
-                    <h4 style="margin:0 0 5px 0; color: #1e293b;">Polígono Importado (Shapefile / Excel)</h4>
-                    <p style="margin:0; font-size: 13px;">Haz clic en <b>"Nuevo Predio"</b> en la barra de herramientas para registrar este polígono manualmente. Puedes usar este polígono como referencia visual.</p>
-                  </div>
-                `, { autoPan: false }).openPopup();
+                layer.bindPopup(buildPoligonoImportadoPopupHtml(), { autoPan: false }).openPopup();
               });
             }}
           />
@@ -6448,7 +6299,7 @@ export default function Geoportal() {
             }}
             onEachFeature={(feature, layer) => {
               if (feature.properties) {
-                layer.bindPopup(`Vértice: ${escapeHtml(feature.properties.codigo || 'N/A')}`);
+                layer.bindPopup(buildVerticePopupHtml(feature.properties));
               }
             }}
           />
@@ -6470,40 +6321,7 @@ export default function Geoportal() {
               });
             }}
             onEachFeature={(feature, layer) => {
-              const p = feature.properties || {};
-              const popupHtml = `
-                <div style="font-family: Inter, sans-serif; min-width: 220px;">
-                  <div style="background: #fef3c7; color: #92400e; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-bottom: 6px; display: inline-flex; align-items: center; gap: 4px;">
-                    📍 Punto de Ref. (SQL Server)
-                  </div>
-                  <h4 style="margin: 0 0 5px 0; color: #1e293b; font-size: 13.5px; font-weight: 700;">
-                    ${escapeHtml(p.cod_catastral || 'Sin Código')}
-                  </h4>
-                  <div style="font-size: 12px; color: #334155; line-height: 1.45;">
-                    <div><b>Cédula:</b> ${escapeHtml(p.id_titular || 'S/N')}</div>
-                    <div><b>Propietario:</b> ${escapeHtml(p.propietario || 'No registrado')}</div>
-                    ${p.nombre_predio ? `<div><b>Predio:</b> ${escapeHtml(p.nombre_predio)}</div>` : ''}
-                    ${p.sitio ? `<div><b>Sitio:</b> ${escapeHtml(p.sitio)}</div>` : ''}
-                  </div>
-                  <div style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; font-family: monospace;">
-                    UTM 17S: X=${escapeHtml(p.rcx)} | Y=${escapeHtml(p.rcy)}
-                  </div>
-                  <button
-                    type="button"
-                    data-popup-action="usar-referencia-sql"
-                    data-cod="${escapeHtml(p.cod_catastral)}"
-                    data-titular="${escapeHtml(p.id_titular || '')}"
-                    data-prop="${escapeHtml(p.propietario || '')}"
-                    data-sitio="${escapeHtml(p.sitio || '')}"
-                    data-rcx="${escapeHtml(p.rcx)}"
-                    data-rcy="${escapeHtml(p.rcy)}"
-                    style="margin-top: 8px; width: 100%; background: #f59e0b; color: #ffffff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; box-shadow: 0 2px 4px rgba(245,158,11,0.25);"
-                  >
-                    ⚡ Registrar Predio con esta Clave
-                  </button>
-                </div>
-              `;
-              layer.bindPopup(popupHtml, { autoPan: false });
+              layer.bindPopup(buildReferenciaSqlPopupHtml(feature.properties || {}), { autoPan: false });
             }}
           />
         )}
@@ -6589,45 +6407,7 @@ export default function Geoportal() {
                   }
 
                   if (feature.properties) {
-                    const isCantonal = capa.tipo_capa === 'limite_cantonal';
-                    const isParroquial = capa.tipo_capa === 'limite_parroquial';
-                    const headerBadge = isCantonal
-                      ? '<span style="font-size:10px; background:#fee2e2; color:#ef4444; padding:2px 6px; border-radius:10px; font-weight:600;">🏛️ Límite Cantonal</span>'
-                      : isParroquial
-                        ? '<span style="font-size:10px; background:#cffafe; color:#0891b2; padding:2px 6px; border-radius:10px; font-weight:600;">📍 Límite Parroquial</span>'
-                        : '';
-
-                    const displayName = getFeatureDisplayName(feature);
-                    let areaText = '';
-                    if (feature.properties.area_ha) {
-                      areaText = `${Number(feature.properties.area_ha).toFixed(2)} ha`;
-                    }
-
-                    let popupContent = `<div style="font-family: Inter, sans-serif; max-height: 280px; overflow-y: auto; min-width: 220px;">
-                      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 8px;">
-                        <div>
-                          <h4 style="margin:0; color: #1e293b; font-size:14px; font-weight:700;">${escapeHtml(displayName)}</h4>
-                          <span style="font-size:10px; color:#64748b;">${escapeHtml(capa.nombre_capa)}</span>
-                        </div>
-                        ${headerBadge}
-                      </div>`;
-
-                    if (areaText) {
-                      popupContent += `<div style="background:#f8fafc; padding:4px 8px; border-radius:4px; margin-bottom:6px; font-size:12px;"><b>Área:</b> ${escapeHtml(areaText)}</div>`;
-                    }
-
-                    Object.entries(feature.properties).forEach(([key, value]) => {
-                      if (key !== 'id' && key !== 'geom' && key !== 'nombre' && key !== 'codigo_catastral' && value !== null && value !== undefined && value !== '') {
-                        let displayVal = String(value).trim();
-                        if (displayVal.includes('1899') || displayVal.includes('1900') || displayVal === 'Invalid Date') {
-                          displayVal = 'No registrada';
-                        }
-                        popupContent += `<p style="margin:0 0 3px 0; font-size: 11px;"><b>${escapeHtml(key)}:</b> ${escapeHtml(displayVal)}</p>`;
-                      }
-                    });
-
-                    popupContent += `</div>`;
-                    layer.bindPopup(popupContent);
+                    layer.bindPopup(buildCapaAdicionalPopupHtml(feature, capa, getFeatureDisplayName(feature)));
                   }
 
                   const handleHighlight = (e) => {
@@ -6742,19 +6522,7 @@ export default function Geoportal() {
                   }
 
                   if (feature.properties) {
-                    let popupContent = `<div style="font-family: Inter, sans-serif; max-height: 220px; overflow-y: auto;">
-                      <h4 style="margin:0 0 8px 0; color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">${escapeHtml(capa.name)}</h4>`;
-                    Object.entries(feature.properties).forEach(([key, value]) => {
-                      if (key !== 'id' && value !== null && value !== undefined && value !== '') {
-                        let displayVal = String(value).trim();
-                        if (displayVal.includes('1899') || displayVal.includes('1900') || displayVal === 'Invalid Date') {
-                          displayVal = 'No registrada';
-                        }
-                        popupContent += `<p style="margin:0 0 4px 0; font-size: 12px;"><b>${escapeHtml(key)}:</b> ${escapeHtml(displayVal)}</p>`;
-                      }
-                    });
-                    popupContent += `</div>`;
-                    layer.bindPopup(popupContent);
+                    layer.bindPopup(buildCapaTemporalPopupHtml(feature, capa.name));
                   }
 
                   const handleHighlight = (e) => {
@@ -6831,7 +6599,7 @@ export default function Geoportal() {
                   }
                   return;
                 }
-                layer.bindPopup(`<b>Archivo:</b> ${escapeHtml(feature.properties.nombre_archivo)}`).openPopup();
+                layer.bindPopup(buildOrtofotoPopupHtml(feature.properties)).openPopup();
               });
             }}
           />
