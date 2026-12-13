@@ -6,7 +6,7 @@ import proj4 from 'proj4';
 
 import { 
   Edit3, Move, Type, Save, Trash2, Sliders, 
-  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2
+  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2, LocateFixed
 } from 'lucide-react';
 import { classifyGeoJsonGeometries, createQgisRotatedTextIcon, normalizeTextAngle, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { QgisCanvasTextLayer, QgisCanvasLinesLayer, getZoomScaledFontPx } from './QgisCanvasLayers';
@@ -730,6 +730,25 @@ export default function QgisLinderosEditor({
     onUpdatePredios(updated);
   };
 
+  // Acercar el mapa a un texto o línea de la tabla local y seleccionarlo
+  const handleZoomToElement = (kind, idx) => {
+    if (!map) return;
+    if (kind === 'text') {
+      const tf = textoFeatures[idx];
+      const coords = tf?.geometry?.coordinates;
+      if (!coords || coords.length < 2) return;
+      const latLng = tf._latLng || coordToLatLng(coords);
+      map.setView(latLng, Math.max(map.getZoom(), 19));
+    } else {
+      const geom = linderosLines[idx]?.geometry;
+      if (!geom?.coordinates) return;
+      const pts = (geom.type === 'MultiLineString' ? geom.coordinates.flat() : geom.coordinates).map(coordToLatLng);
+      if (pts.length === 0) return;
+      map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 19 });
+    }
+    setSelectedElement({ type: kind, index: idx });
+  };
+
   const handleUpdateTextAngle = (idx, newAngle) => {
     const normAngle = normalizeTextAngle(newAngle);
     const updated = [...textoFeatures];
@@ -1385,6 +1404,7 @@ export default function QgisLinderosEditor({
                         </select>
                       </td>
                       <td style={{ padding: '5px', textAlign: 'right' }}>
+                        <button onClick={() => handleZoomToElement('line', idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
                         <button onClick={() => { pushHistory(); onUpdateLines(linderosLines.filter((_, i) => i !== idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
                       </td>
                     </tr>
@@ -1399,6 +1419,7 @@ export default function QgisLinderosEditor({
                         <input type="number" value={tf.properties?.txtangle || 0} onChange={e => handleUpdateTextAngle(idx, parseFloat(e.target.value))} className="input-dynamic" style={{ padding: '2px 4px', fontSize: '10px', width: '48px' }} />°
                       </td>
                       <td style={{ padding: '5px', textAlign: 'right' }}>
+                        <button onClick={() => handleZoomToElement('text', idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
                         <button onClick={() => { pushHistory(); onUpdateTexts(textoFeatures.filter((_, i) => i !== idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
                       </td>
                     </tr>
