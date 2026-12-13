@@ -20,15 +20,97 @@ import './ShapefileAtlasModal.css';
 
 proj4.defs("EPSG:32717", "+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs");
 
-function MapBoundsUpdater({ coords }) {
+function MapBoundsUpdater({ coords, fixedScale = 'auto' }) {
   const map = useMap();
   useEffect(() => {
-    if (coords && coords.length > 0) {
-      const bounds = L.latLngBounds(coords);
+    if (!coords || coords.length === 0) return;
+    const bounds = L.latLngBounds(coords);
+    if (fixedScale === 'auto') {
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 19 });
+    } else {
+      const denom = Number(fixedScale);
+      const center = bounds.getCenter();
+      // 96 DPI => 1 px = 0.000264583 m en papel; res (m/px) = denom * 0.000264583
+      const targetMetersPerPx = denom * 0.0002645833;
+      const latRad = (center.lat * Math.PI) / 180;
+      const zoomExact = Math.log2((156543.03392 * Math.cos(latRad)) / targetMetersPerPx);
+      map.setView(center, Math.max(12, Math.min(24, zoomExact)));
     }
-  }, [coords, map]);
+  }, [coords, fixedScale, map]);
   return null;
+}
+
+function UtmGridOverlay({ enabled = false }) {
+  const map = useMap();
+  const [gridData, setGridData] = useState({ lines: [], labels: [] });
+
+  useEffect(() => {
+    if (!enabled || !map) {
+      setGridData({ lines: [], labels: [] });
+      return;
+    }
+    const compute = () => {
+      try {
+        const b = map.getBounds();
+        const sw = proj4('EPSG:4326', 'EPSG:32717', [b.getWest(), b.getSouth()]);
+        const ne = proj4('EPSG:4326', 'EPSG:32717', [b.getEast(), b.getNorth()]);
+        const span = Math.max(Math.abs(ne[0] - sw[0]), Math.abs(ne[1] - sw[1]));
+        const step = span <= 120 ? 20 : span <= 350 ? 50 : span <= 900 ? 100 : span <= 2500 ? 250 : 500;
+
+        const startX = Math.ceil(Math.min(sw[0], ne[0]) / step) * step;
+        const endX = Math.floor(Math.max(sw[0], ne[0]) / step) * step;
+        const startY = Math.ceil(Math.min(sw[1], ne[1]) / step) * step;
+        const endY = Math.floor(Math.max(sw[1], ne[1]) / step) * step;
+
+        const lines = [];
+        const labels = [];
+        const toLL = (x, y) => {
+          const p = proj4('EPSG:32717', 'EPSG:4326', [x, y]);
+          return [p[1], p[0]];
+        };
+
+        for (let x = startX; x <= endX; x += step) {
+          const pBot = toLL(x, Math.min(sw[1], ne[1]));
+          const pTop = toLL(x, Math.max(sw[1], ne[1]));
+          lines.push([pBot, pTop]);
+          labels.push({ pos: pTop, text: `${x}E`, axis: 'x' });
+        }
+        for (let y = startY; y <= endY; y += step) {
+          const pLeft = toLL(Math.min(sw[0], ne[0]), y);
+          const pRight = toLL(Math.max(sw[0], ne[0]), y);
+          lines.push([pLeft, pRight]);
+          labels.push({ pos: pLeft, text: `${y}N`, axis: 'y' });
+        }
+        setGridData({ lines, labels });
+      } catch (e) {
+        setGridData({ lines: [], labels: [] });
+      }
+    };
+    compute();
+    map.on('moveend zoomend resize', compute);
+    return () => map.off('moveend zoomend resize', compute);
+  }, [enabled, map]);
+
+  if (!enabled) return null;
+  return (
+    <>
+      {gridData.lines.map((ln, idx) => (
+        <Polyline key={`utm-g-${idx}`} positions={ln} interactive={false} pathOptions={{ color: '#38bdf8', weight: 1, opacity: 0.55, dashArray: '4, 4' }} />
+      ))}
+      {gridData.labels.map((lb, idx) => (
+        <Marker
+          key={`utm-lbl-${idx}`}
+          position={lb.pos}
+          interactive={false}
+          icon={L.divIcon({
+            className: 'utm-grid-tick',
+            html: `<span style="position:absolute;transform:${lb.axis === 'x' ? 'translate(-50%, 4px)' : 'translate(6px, -50%)'};background:rgba(15,23,42,0.82);color:#e0f2fe;font-family:monospace;font-size:9.5px;font-weight:700;padding:1px 4px;border-radius:3px;white-space:nowrap;pointer-events:none;">${lb.text}</span>`,
+            iconSize: [0, 0]
+          })}
+        />
+      ))}
+    </>
+  );
 }
 
 // Helper: Función para calcular rumbo sexagesimal estándar catastral
@@ -127,6 +209,8 @@ export default function ShapefileAtlasModal({
   const token = localStorage.getItem('catastro_token');
 
   const [baseMap, setBaseMap] = useState('google-sat'); // 'google-sat' | 'osm' | 'hybrid' | 'esri'
+  const [fixedScale, setFixedScale] = useState('auto');
+  const [showUtmGrid, setShowUtmGrid] = useState(true);
   const [dpaPrefix, setDpaPrefix] = useState('');
   const [loadingCodigo, setLoadingCodigo] = useState(false);
   const [codigoMsg, setCodigoMsg] = useState('');
@@ -1126,11 +1210,35 @@ export default function ShapefileAtlasModal({
               >
                 🌍 Esri
               </button>
+              <select
+                value={fixedScale}
+                onChange={e => setFixedScale(e.target.value)}
+                className="atlas-layer-btn"
+                style={{ cursor: 'pointer', fontWeight: 700 }}
+                title="Escala cartográfica fija estilo QGIS Layout"
+              >
+                <option value="auto">📐 Escala Auto</option>
+                <option value="250">1 : 250</option>
+                <option value="500">1 : 500</option>
+                <option value="1000">1 : 1.000</option>
+                <option value="2500">1 : 2.500</option>
+                <option value="5000">1 : 5.000</option>
+                <option value="10000">1 : 10.000</option>
+              </select>
+              <button
+                type="button"
+                className={`atlas-layer-btn ${showUtmGrid ? 'active' : ''}`}
+                onClick={() => setShowUtmGrid(g => !g)}
+                title="Mostrar / ocultar Grilla de Coordenadas UTM 17S"
+              >
+                # Grilla UTM
+              </button>
             </div>
 
             <MapContainer 
               center={currentFeature.latLngs[0]} 
               zoom={18} 
+              zoomSnap={0.05}
               style={{ width: '100%', height: '100%' }}
               zoomControl={false}
               maxZoom={25}
@@ -1168,7 +1276,8 @@ export default function ShapefileAtlasModal({
                 />
               )}
               
-              <MapBoundsUpdater coords={currentFeature.latLngs} />
+              <MapBoundsUpdater coords={currentFeature.latLngs} fixedScale={fixedScale} />
+              <UtmGridOverlay enabled={showUtmGrid} />
 
               <Polygon 
                 positions={currentFeature.latLngs} 

@@ -55,8 +55,21 @@ export default function CustomLayerItem({
   const isExp = !!expandedCapasAdicionales[capa.tabla_db];
   const st = layerStyles[capa.tabla_db] || {};
   const currentColor = st.color || capa.color || (capa.tipo_capa === 'limite_cantonal' ? '#ef4444' : capa.tipo_capa === 'limite_parroquial' ? '#06b6d4' : '#a855f7');
-  const currentOpacity = st.opacity !== undefined ? Number(st.opacity) : (capa.opacidad !== undefined ? Number(capa.opacidad) : 0.35);
+  const currentBorderColor = st.borderColor || capa.borde_color || currentColor;
+  const currentOpacity = st.opacity !== undefined
+    ? Number(st.opacity)
+    : (st.opacidad !== undefined ? Number(st.opacidad) : (capa.opacidad !== undefined ? Number(capa.opacidad) : 0.35));
+  const sinSimbologia = !!st.sinSimbologia;
+  const dashType = st.dashType || 'solid';
+  const categorizadoPor = st.categorizadoPor || '';
+  const etiquetaCampo = st.etiquetaCampo || '';
+  const zOrder = Number(st.zOrder || 0);
   const isStyleOpen = activeStylePopover === capa.tabla_db;
+
+  const sampleFeatureProps = geoJsonCacheAdicionales[capa.tabla_db]?.features?.[0]?.properties || {};
+  const availableColumns = Object.keys(sampleFeatureProps).filter(
+    k => !['geom', '_estilo', 'textos_internos_json'].includes(k)
+  );
 
   return (
     <div key={capa.tabla_db} style={{ marginBottom: '4px' }}>
@@ -131,7 +144,7 @@ export default function CustomLayerItem({
         </span>
       </div>
 
-      {/* Panel desplegable de Estilo (Color y Opacidad) */}
+      {/* Panel desplegable de Estilo Tipo QGIS (Simbología, Categorizado, Auto-Etiquetas y Orden Z) */}
       {isStyleOpen && (
         <div style={{
           margin: '4px 0 6px 16px',
@@ -139,70 +152,186 @@ export default function CustomLayerItem({
           background: 'var(--bg-lighter, rgba(255,255,255,0.06))',
           borderRadius: '6px',
           border: '1px solid var(--card-border)',
-          fontSize: '0.78rem'
+          fontSize: '0.76rem',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '7px'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-            <span style={{ color: 'var(--text-muted)', fontWeight: '600' }}>Estilo de Capa</span>
-            <span
-              onClick={() => setActiveStylePopover(null)}
-              style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.8rem', padding: '0 4px' }}
-            >
-              ✕
-            </span>
-          </div>
-
-          {/* Selector de Color */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-            <label style={{ color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              Color:
-            </label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <input
-                type="color"
-                value={currentColor}
-                onChange={(e) => {
-                  const newColor = e.target.value;
-                  handleUpdateLayerStyle(capa.tabla_db, { color: newColor, borderColor: newColor });
-                }}
-                style={{
-                  width: '28px',
-                  height: '24px',
-                  border: 'none',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  background: 'none'
-                }}
-              />
-              <span style={{ fontFamily: 'monospace', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                {currentColor}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-muted)', fontWeight: '700' }}>Simbología QGIS</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <button
+                type="button"
+                onClick={() => handleUpdateLayerStyle(capa.tabla_db, { zOrder: zOrder - 1 })}
+                title="Enviar capa más abajo"
+                style={{ background: 'var(--bg-panel)', border: '1px solid var(--card-border)', borderRadius: '4px', padding: '1px 5px', fontSize: '0.7rem', cursor: 'pointer', color: 'var(--text-main)' }}
+              >
+                ▼
+              </button>
+              <button
+                type="button"
+                onClick={() => handleUpdateLayerStyle(capa.tabla_db, { zOrder: zOrder + 1 })}
+                title="Traer capa más arriba"
+                style={{ background: 'var(--bg-panel)', border: '1px solid var(--card-border)', borderRadius: '4px', padding: '1px 5px', fontSize: '0.7rem', cursor: 'pointer', color: 'var(--text-main)' }}
+              >
+                ▲
+              </button>
+              <span
+                onClick={() => setActiveStylePopover(null)}
+                style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.8rem', padding: '0 4px' }}
+              >
+                ✕
               </span>
             </div>
           </div>
 
-          {/* Slider de Opacidad */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--text-main)' }}>Opacidad:</span>
-              <span style={{ fontWeight: 'bold', color: 'var(--primary)' }}>
-                {Math.round(currentOpacity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min="0.05"
-              max="1"
-              step="0.05"
-              value={currentOpacity}
-              onChange={(e) => {
-                const newOp = parseFloat(e.target.value);
-                handleUpdateLayerStyle(capa.tabla_db, { opacidad: newOp });
-              }}
+          {/* Modos rápidos tipo QGIS: Relleno / Solo Contorno / Sin Simbología */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px' }}>
+            <button
+              type="button"
+              onClick={() => handleUpdateLayerStyle(capa.tabla_db, { sinSimbologia: false, opacidad: currentOpacity === 0 ? 0.35 : currentOpacity })}
               style={{
-                width: '100%',
-                cursor: 'pointer',
-                accentColor: currentColor || 'var(--primary)'
+                padding: '3px 4px', fontSize: '0.68rem', fontWeight: 600, borderRadius: '4px', cursor: 'pointer',
+                border: !sinSimbologia && currentOpacity > 0 ? '1px solid var(--accent-color)' : '1px solid var(--card-border)',
+                background: !sinSimbologia && currentOpacity > 0 ? 'rgba(37,99,235,0.15)' : 'transparent',
+                color: 'var(--text-main)'
               }}
-            />
+            >
+              Relleno
+            </button>
+            <button
+              type="button"
+              onClick={() => handleUpdateLayerStyle(capa.tabla_db, { sinSimbologia: false, opacidad: 0 })}
+              style={{
+                padding: '3px 4px', fontSize: '0.68rem', fontWeight: 600, borderRadius: '4px', cursor: 'pointer',
+                border: !sinSimbologia && currentOpacity === 0 ? '1px solid var(--accent-color)' : '1px solid var(--card-border)',
+                background: !sinSimbologia && currentOpacity === 0 ? 'rgba(37,99,235,0.15)' : 'transparent',
+                color: 'var(--text-main)'
+              }}
+              title="Relleno transparente (0%), conservando únicamente la línea de contorno"
+            >
+              Solo Borde
+            </button>
+            <button
+              type="button"
+              onClick={() => handleUpdateLayerStyle(capa.tabla_db, { sinSimbologia: !sinSimbologia })}
+              style={{
+                padding: '3px 4px', fontSize: '0.68rem', fontWeight: 600, borderRadius: '4px', cursor: 'pointer',
+                border: sinSimbologia ? '1px solid #d97706' : '1px solid var(--card-border)',
+                background: sinSimbologia ? 'rgba(245,158,11,0.18)' : 'transparent',
+                color: sinSimbologia ? '#b45309' : 'var(--text-main)'
+              }}
+              title="Ocultar geometrías (útil en QGIS para dejar visibles únicamente las etiquetas)"
+            >
+              Sin Símbolo
+            </button>
+          </div>
+
+          {!sinSimbologia && (
+            <>
+              {/* Selector de Color y Borde */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                <label style={{ color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  Relleno / Borde:
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <input
+                    type="color"
+                    value={currentColor}
+                    title="Color de relleno"
+                    onChange={(e) => {
+                      const newColor = e.target.value;
+                      handleUpdateLayerStyle(capa.tabla_db, { color: newColor, borderColor: newColor, categorizadoPor: '' });
+                    }}
+                    style={{ width: '24px', height: '22px', border: 'none', borderRadius: '4px', cursor: 'pointer', background: 'none' }}
+                  />
+                  <input
+                    type="color"
+                    value={currentBorderColor}
+                    title="Color de contorno"
+                    onChange={(e) => handleUpdateLayerStyle(capa.tabla_db, { borderColor: e.target.value })}
+                    style={{ width: '24px', height: '22px', border: 'none', borderRadius: '4px', cursor: 'pointer', background: 'none' }}
+                  />
+                  <select
+                    value={dashType}
+                    onChange={(e) => handleUpdateLayerStyle(capa.tabla_db, { dashType: e.target.value })}
+                    title="Tipo de línea de contorno"
+                    style={{ padding: '2px 4px', fontSize: '0.7rem', borderRadius: '4px', border: '1px solid var(--card-border)', background: 'var(--bg-panel)', color: 'var(--text-main)' }}
+                  >
+                    <option value="solid">Continua</option>
+                    <option value="dashed">Segmentada</option>
+                    <option value="dashdot">Raya-Punto</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Slider de Opacidad (0% a 100%) */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-main)' }}>Opacidad relleno:</span>
+                  <span style={{ fontWeight: 'bold', color: 'var(--primary)' }}>
+                    {Math.round(currentOpacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={currentOpacity}
+                  onChange={(e) => {
+                    const newOp = parseFloat(e.target.value);
+                    handleUpdateLayerStyle(capa.tabla_db, { opacidad: newOp, opacity: newOp });
+                  }}
+                  style={{ width: '100%', cursor: 'pointer', accentColor: currentColor || 'var(--primary)' }}
+                />
+              </div>
+
+              {/* Simbología Categorizada por Columna */}
+              {availableColumns.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <label style={{ color: 'var(--text-muted)', fontWeight: 600 }}>🎨 Categorizar colores por:</label>
+                  <select
+                    value={categorizadoPor}
+                    onChange={(e) => handleUpdateLayerStyle(capa.tabla_db, { categorizadoPor: e.target.value })}
+                    style={{ width: '100%', padding: '3px 5px', fontSize: '0.72rem', borderRadius: '4px', border: '1px solid var(--card-border)', background: 'var(--bg-panel)', color: 'var(--text-main)' }}
+                  >
+                    <option value="">— Símbolo único —</option>
+                    {availableColumns.map(col => (
+                      <option key={`cat-${col}`} value={col}>{col}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Auto-Etiquetado Dinámico por Columna (funciona incluso con "Sin Símbolo") */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', paddingTop: '4px', borderTop: '1px dashed var(--card-border)' }}>
+            <label style={{ color: 'var(--text-muted)', fontWeight: 600 }}>🏷️ Etiquetar en mapa con campo:</label>
+            {availableColumns.length > 0 ? (
+              <select
+                value={etiquetaCampo}
+                onChange={(e) => {
+                  if (!isCapaActive && e.target.value) toggleCapaAdicional(capa.tabla_db);
+                  handleUpdateLayerStyle(capa.tabla_db, { etiquetaCampo: e.target.value });
+                }}
+                style={{ width: '100%', padding: '3px 5px', fontSize: '0.72rem', borderRadius: '4px', border: '1px solid var(--card-border)', background: 'var(--bg-panel)', color: 'var(--text-main)' }}
+              >
+                <option value="">— Sin etiquetas —</option>
+                {availableColumns.map(col => (
+                  <option key={`lbl-${col}`} value={col}>{col}</option>
+                ))}
+              </select>
+            ) : (
+              <button
+                type="button"
+                onClick={() => toggleCapaAdicional(capa.tabla_db)}
+                style={{ padding: '3px 6px', fontSize: '0.7rem', borderRadius: '4px', border: '1px dashed var(--card-border)', background: 'transparent', color: 'var(--accent-color)', cursor: 'pointer' }}
+              >
+                Activa la capa (👁️) para listar sus columnas
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -78,9 +78,9 @@ const SystemHealthIndicator = ({ collapsed }) => {
             <span>Base de Datos:</span>
             <span style={{ color: health.database === 'OK' ? 'var(--success)' : 'var(--danger)', fontWeight: 'bold' }}>{health.database === 'OK' ? 'OK' : 'ERROR'}</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }} title={userRole === 'superadmin' && health.database !== 'OK' ? health.database : undefined}>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }} title={userRole === 'superadmin' && health.storage !== 'OK' ? health.storage : undefined}>
             <span>Almacenamiento:</span>
-            <span style={{ color: health.storage === 'OK' ? 'var(--success)' : 'var(--danger)', fontWeight: 'bold' }}>{health.database === 'OK' ? 'OK' : 'ERROR'}</span>
+            <span style={{ color: health.storage === 'OK' ? 'var(--success)' : 'var(--danger)', fontWeight: 'bold' }}>{health.storage === 'OK' ? 'OK' : 'ERROR'}</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }} title={userRole === 'superadmin' && health.database !== 'OK' ? health.database : undefined}>
             <span>Tipo de almacenamiento:</span>
@@ -255,9 +255,10 @@ export default function SidebarLayout() {
 
   const hasAccess = (allowedRoles) => {
     if (!userRole) return false;
-    // Convierte el rol del usuario a minúsculas para evitar problemas de case
+    // Convierte el rol del usuario a minúsculas y soporta alias admin / administrador
     const roleLower = userRole.toLowerCase();
     if (roleLower === 'superadmin' || roleLower === 'superadministrador') return true;
+    if (allowedRoles.includes('admin') && roleLower === 'administrador') return true;
     return allowedRoles.includes(roleLower);
   };
 
@@ -436,7 +437,7 @@ export default function SidebarLayout() {
                   <span>Gestión de Empresas</span>
                 </NavLink>
               )}
-              {['superadmin', 'superadministrador', 'admin'].includes(userRole?.toLowerCase()) && (
+              {['superadmin', 'superadministrador', 'admin', 'administrador'].includes(userRole?.toLowerCase()) && (
                 <NavLink to="/proyectos" onClick={() => isMobile && setCollapsed(true)} className={({ isActive }) => `nav-item sub-item ${isActive ? 'active' : ''}`} style={{ paddingLeft: '35px' }}>
                   <FolderGit2 size={18} />
                   <span>Gestión de Proyectos</span>

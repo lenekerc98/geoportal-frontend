@@ -4,7 +4,8 @@ import Login from './pages/Login/Login';
 import SidebarLayout from './components/Layout/SidebarLayout';
 import { AppProvider } from './context/AppContext';
 import ErrorBoundary from './components/ErrorBoundary';
-import { API_URL } from './services/api';
+import { API_URL, safeDecodeJwt } from './services/api';
+import { checkPermiso, isSuperadminRole } from './utils/permisos';
 import { consumeHeadlessUrlToken, stripSensitiveUrlParams } from './utils/session';
 
 // `?token=` solo se acepta en modo impresión headless y se retira de la URL antes de montar el router
@@ -49,11 +50,25 @@ const reportErrorToBackend = async (errorMsg) => {
   }
 };
 
-const ProtectedRoute = ({ children }) => {
+const ProtectedRoute = ({ children, allowedRoles = null, requiredPermiso = null }) => {
   // El token por URL (?token=) se procesa una sola vez en consumeHeadlessUrlToken() (solo modo headless)
   const token = localStorage.getItem('catastro_token');
   if (!token) {
     return <Navigate to="/" replace />;
+  }
+
+  if (allowedRoles || requiredPermiso) {
+    const payload = safeDecodeJwt(token);
+    if (!payload) return <Navigate to="/" replace />;
+    const roleLower = String(payload.role || '').toLowerCase();
+    if (!isSuperadminRole(roleLower)) {
+      if (allowedRoles && !allowedRoles.includes(roleLower)) {
+        return <Navigate to="/geoportal" replace />;
+      }
+      if (requiredPermiso && !checkPermiso(payload.permisos, roleLower, requiredPermiso)) {
+        return <Navigate to="/geoportal" replace />;
+      }
+    }
   }
   return children;
 };
@@ -157,19 +172,19 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Login />} />
             
-            {/* Rutas protegidas/envueltas en el Sidebar */}
+            {/* Rutas protegidas/envueltas en el Sidebar con guardas por rol/permiso */}
             <Route element={<SidebarLayout />}>
-              <Route path="/geoportal" element={<Geoportal />} />
-              <Route path="/dashboard" element={<AnalyticsDashboard />} />
-              <Route path="/predios" element={<ErrorBoundary><ReporteriaDashboard /></ErrorBoundary>} />
-              <Route path="/reporteria" element={<ErrorBoundary><ReporteriaDashboard /></ErrorBoundary>} />
-              <Route path="/cartas-topograficas" element={<CartasTopograficas />} />
-              <Route path="/usuarios" element={<Users />} />
-              <Route path="/localizacion/dpa" element={<GestionDPA />} />
-              <Route path="/sistema/parametros" element={<SystemParams />} />
-              <Route path="/sistema/logs" element={<SystemLogs />} />
-              <Route path="/empresas" element={<EmpresasManager />} />
-              <Route path="/proyectos" element={<ProjectsManager />} />
+              <Route path="/geoportal" element={<ProtectedRoute requiredPermiso="ver_geoportal"><Geoportal /></ProtectedRoute>} />
+              <Route path="/dashboard" element={<ProtectedRoute><AnalyticsDashboard /></ProtectedRoute>} />
+              <Route path="/predios" element={<ProtectedRoute><ErrorBoundary><ReporteriaDashboard /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="/reporteria" element={<ProtectedRoute><ErrorBoundary><ReporteriaDashboard /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="/cartas-topograficas" element={<ProtectedRoute requiredPermiso="cartas_topograficas"><CartasTopograficas /></ProtectedRoute>} />
+              <Route path="/usuarios" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><Users /></ProtectedRoute>} />
+              <Route path="/localizacion/dpa" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><GestionDPA /></ProtectedRoute>} />
+              <Route path="/sistema/parametros" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><SystemParams /></ProtectedRoute>} />
+              <Route path="/sistema/logs" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><SystemLogs /></ProtectedRoute>} />
+              <Route path="/empresas" element={<ProtectedRoute allowedRoles={[]}><EmpresasManager /></ProtectedRoute>} />
+              <Route path="/proyectos" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><ProjectsManager /></ProtectedRoute>} />
             </Route>
             
             <Route path="/reporte/planimetrico/:id" element={<ProtectedRoute><ReportePlanimetrico /></ProtectedRoute>} />

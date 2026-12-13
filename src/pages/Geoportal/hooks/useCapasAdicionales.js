@@ -105,15 +105,29 @@ export default function useCapasAdicionales({ authToken }) {
   };
 
   const handleUpdateLayerStyle = async (tabla_db, newStyle) => {
-    setLayerStyles(prev => ({ ...prev, [tabla_db]: { ...(prev[tabla_db] || {}), ...newStyle } }));
-    try {
-      await fetch(`${API_URL}/api/gis/capas-adicionales/${encodeURIComponent(tabla_db)}/estilo`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify(newStyle)
-      });
-    } catch (err) {
-      console.warn('No se pudo persistir el estilo de la capa:', err);
+    const normalizedStyle = { ...newStyle };
+    if (normalizedStyle.opacidad !== undefined && normalizedStyle.opacity === undefined) {
+      normalizedStyle.opacity = Number(normalizedStyle.opacidad);
+    } else if (normalizedStyle.opacity !== undefined && normalizedStyle.opacidad === undefined) {
+      normalizedStyle.opacidad = Number(normalizedStyle.opacity);
+    }
+    setLayerStyles(prev => ({ ...prev, [tabla_db]: { ...(prev[tabla_db] || {}), ...normalizedStyle } }));
+    // Persistir en backend las columnas estándar si vienen en el cambio
+    const backendPayload = {};
+    if (normalizedStyle.color !== undefined) backendPayload.color = normalizedStyle.color;
+    if (normalizedStyle.borderColor !== undefined) backendPayload.borde_color = normalizedStyle.borderColor;
+    if (normalizedStyle.opacidad !== undefined) backendPayload.opacidad = normalizedStyle.opacidad;
+    if (normalizedStyle.weight !== undefined) backendPayload.borde_grosor = normalizedStyle.weight;
+    if (Object.keys(backendPayload).length > 0) {
+      try {
+        await fetch(`${API_URL}/api/gis/capas-adicionales/${encodeURIComponent(tabla_db)}/estilo`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(backendPayload)
+        });
+      } catch (err) {
+        console.warn('No se pudo persistir el estilo de la capa:', err);
+      }
     }
   };
 

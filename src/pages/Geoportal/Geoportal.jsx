@@ -4023,6 +4023,15 @@ export default function Geoportal() {
             onUpdatePredios={setQgisPrediosPolygons}
             onActiveToolChange={(tool) => { qgisVertexToolActiveRef.current = tool === 'edit_vertex'; qgisActiveToolRef.current = tool; }}
             layerName={qgisActiveLayerName}
+            onChangeLayerName={setQgisActiveLayerName}
+            activeEmpresaId={activeEmpresa?.id || null}
+            activeProyectoId={activeProyecto?.id || null}
+            snapExternalGeoJsons={[
+              ...(showPredios && filteredPrediosGeoJSON ? [filteredPrediosGeoJSON] : []),
+              ...capasAdicionales
+                .filter(c => activeCapasAdicionales[c.tabla_db] && geoJsonCacheAdicionales[c.tabla_db])
+                .map(c => geoJsonCacheAdicionales[c.tabla_db])
+            ]}
             showLinderos={showLocalLinderos}
             showTexts={showLocalTexts}
             externalShowTable={showLocalLinderosTable}
@@ -4856,8 +4865,10 @@ export default function Geoportal() {
           />
         )}
 
-        {/* VECTOR: Capas Adicionales y Límites Dinámicos */}
-        {capasAdicionales.map(capa => (
+        {/* VECTOR: Capas Adicionales y Límites Dinámicos (ordenables por zOrder estilo QGIS) */}
+        {[...capasAdicionales]
+          .sort((a, b) => Number(layerStyles[a.tabla_db]?.zOrder || 0) - Number(layerStyles[b.tabla_db]?.zOrder || 0))
+          .map(capa => (
           activeCapasAdicionales[capa.tabla_db] && geoJsonCacheAdicionales[capa.tabla_db] ? (
             <CapaAdicionalLayer
               key={capa.tabla_db}

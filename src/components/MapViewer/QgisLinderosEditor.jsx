@@ -6,8 +6,15 @@ import proj4 from 'proj4';
 
 import { 
   Edit3, Move, Type, Save, Trash2, Sliders, 
-  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2, LocateFixed, MoreHorizontal, FolderOpen, Palette
+  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2, LocateFixed, MoreHorizontal, FolderOpen, Palette, Magnet, Download, Database, Compass
 } from 'lucide-react';
+import { API_URL } from '../../services/api';
+import {
+  findMagneticSnap,
+  computeParallelLineAngle,
+  exportQgisToShapefileZip,
+  exportQgisToDXF
+} from '../../utils/qgisWorkspaceUtils';
 import { classifyGeoJsonGeometries, createQgisRotatedTextIcon, normalizeTextAngle, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { QgisCanvasTextLayer, QgisCanvasLinesLayer, getZoomScaledFontPx } from './QgisCanvasLayers';
 import { saveTemporalLayer } from '../../utils/indexedDB';
@@ -35,17 +42,28 @@ const coordToLatLng = (c) => {
   return [c[1], c[0]];
 };
 
-// Componente aislado para vista previa de dibujo en mousemove (Cero re-render del resto)
-const QgisDrawRubberband = memo(function QgisDrawRubberband({ isEditing, activeTool, drawBuffer, baseOrigin }) {
+// Componente aislado para vista previa de dibujo en mousemove con Imán Magnético (Cero re-render del resto)
+const QgisDrawRubberband = memo(function QgisDrawRubberband({ isEditing, activeTool, drawBuffer, baseOrigin, snapEnabled, snapContextRef }) {
+  const map = useMap();
   const [mouseLatLng, setMouseLatLng] = useState(null);
+  const [snapInfo, setSnapInfo] = useState(null);
 
   useMapEvents({
     mousemove(e) {
       if (!isEditing) return;
       if (activeTool === 'draw_line' || activeTool === 'draw_poly' || (activeTool === 'base_point' && baseOrigin)) {
-        setMouseLatLng([e.latlng.lat, e.latlng.lng]);
+        const raw = [e.latlng.lat, e.latlng.lng];
+        if (snapEnabled && snapContextRef?.current) {
+          const res = findMagneticSnap(raw, map, snapContextRef.current, 12);
+          setMouseLatLng(res.latLng);
+          setSnapInfo(res.snapped ? res : null);
+        } else {
+          setMouseLatLng(raw);
+          if (snapInfo) setSnapInfo(null);
+        }
       } else if (mouseLatLng !== null) {
         setMouseLatLng(null);
+        setSnapInfo(null);
       }
     }
   });
@@ -63,6 +81,17 @@ const QgisDrawRubberband = memo(function QgisDrawRubberband({ isEditing, activeT
       {drawBuffer.map((pt, i) => (
         <CircleMarker key={`draw-pt-${i}`} center={pt} radius={4} color="#fff" fillColor="#0284c7" fillOpacity={1} weight={2} />
       ))}
+      {snapInfo && snapInfo.latLng && (
+        <Marker
+          position={snapInfo.latLng}
+          interactive={false}
+          icon={L.divIcon({
+            className: 'qgis-snap-indicator',
+            html: `<div style="width:13px;height:13px;border:2.5px solid #16a34a;background:rgba(22,163,74,0.22);border-radius:${snapInfo.kind === 'vertex' ? '2px' : '50%'};transform:translate(-50%,-50%);box-shadow:0 0 6px rgba(22,163,74,0.6);"></div>`,
+            iconSize: [0, 0]
+          })}
+        />
+      )}
       {activeTool === 'base_point' && baseOrigin && (
         <>
           <CircleMarker center={baseOrigin} radius={7} color="#fff" fillColor="#8b5cf6" fillOpacity={1} weight={2.5} />
@@ -101,9 +130,9 @@ const MemoizedQgisTextMarker = memo(function MemoizedQgisTextMarker({
   );
 });
 
-// Nodos arrastrables solo para la única línea seleccionada actualmente
+// Nodos arrastrables + inserción en punto medio + eliminación con clic derecho para la línea seleccionada
 const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
-  latLngs, style, onVertexDragEnd
+  latLngs, style, onVertexDragEnd, onInsertVertex, onDeleteVertex
 }) {
   const strokeColor = style?.color || '#2563eb';
   const strokeWidth = Math.max(3.5, (style?.weight || 2.5) + 1);
@@ -123,6 +152,21 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
     iconSize: [0, 0]
   }), []);
 
+  const midIcon = useMemo(() => L.divIcon({
+    className: 'qgis-line-midpoint',
+    html: '<div style="width:8px;height:8px;background:rgba(37,99,235,0.35);border:1.5px solid #2563eb;border-radius:50%;transform:translate(-50%,-50%);cursor:copy;"></div>',
+    iconSize: [0, 0]
+  }), []);
+
+  const midpoints = useMemo(() => {
+    if (!latLngs || latLngs.length < 2) return [];
+    const list = [];
+    for (let i = 0; i < latLngs.length - 1; i++) {
+      list.push([(latLngs[i][0] + latLngs[i + 1][0]) / 2, (latLngs[i][1] + latLngs[i + 1][1]) / 2]);
+    }
+    return list;
+  }, [latLngs]);
+
   return (
     <>
       <Polyline positions={latLngs} pathOptions={pathOptions} />
@@ -132,8 +176,30 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
           position={pt}
           draggable={true}
           icon={vertexIcon}
+          title={`Vértice ${vIdx + 1} — arrastra para mover, clic derecho para eliminar`}
           eventHandlers={{
-            dragend: (e) => onVertexDragEnd(vIdx, e)
+            dragend: (e) => onVertexDragEnd(vIdx, e),
+            contextmenu: (e) => {
+              L.DomEvent.stopPropagation(e);
+              if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+              if (onDeleteVertex) onDeleteVertex(vIdx);
+            }
+          }}
+        />
+      ))}
+      {latLngs.length <= 200 && onInsertVertex && midpoints.map((mp, mIdx) => (
+        <Marker
+          key={`sel-mid-${mIdx}`}
+          position={mp}
+          draggable={true}
+          icon={midIcon}
+          title="Clic o arrastrar para insertar un nuevo vértice en este tramo"
+          eventHandlers={{
+            click: (e) => {
+              L.DomEvent.stopPropagation(e);
+              onInsertVertex(mIdx + 1, L.latLng(mp[0], mp[1]));
+            },
+            dragend: (e) => onInsertVertex(mIdx + 1, e.target.getLatLng())
           }}
         />
       ))}
@@ -319,7 +385,11 @@ export default function QgisLinderosEditor({
   showTexts = true,
   externalShowTable = null,
   setExternalShowTable = null,
-  onOpenAtlas
+  onOpenAtlas,
+  snapExternalGeoJsons = [],
+  activeEmpresaId = null,
+  activeProyectoId = null,
+  onChangeLayerName = null
 }) {
   const map = useMap();
   const fileInputRef = useRef(null);
@@ -351,6 +421,13 @@ export default function QgisLinderosEditor({
   const [hideTextPoints, setHideTextPoints] = useState(true);
   const [forceShowAllZoom, setForceShowAllZoom] = useState(false);
   const [textFontScale, setTextFontScale] = useState(1.0);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [activeDbProjectId, setActiveDbProjectId] = useState(null);
+  const [tableSearch, setTableSearch] = useState('');
+  const [tablePage, setTablePage] = useState(0);
+
+  const snapContextRef = useRef({ lines: linderosLines, polygons: prediosPolygons, externalGeoJsons: snapExternalGeoJsons });
+  snapContextRef.current = { lines: linderosLines, polygons: prediosPolygons, externalGeoJsons: snapExternalGeoJsons };
 
   const [internalShowTable, setInternalShowTable] = useState(false);
   const showLinderosTable = externalShowTable !== null ? externalShowTable : internalShowTable;
@@ -521,17 +598,21 @@ export default function QgisLinderosEditor({
     },
     click(e) {
       if (!isEditing) return;
-      const pt = [e.latlng.lat, e.latlng.lng];
+      const rawPt = [e.latlng.lat, e.latlng.lng];
+      const pt = (snapEnabled && (activeTool === 'draw_line' || activeTool === 'draw_poly' || activeTool === 'base_point'))
+        ? findMagneticSnap(rawPt, map, snapContextRef.current, 12).latLng
+        : rawPt;
 
       if (activeTool === 'add_text') {
+        const autoParallelAngle = computeParallelLineAngle(rawPt, map, { lines: linderosLines, polygons: prediosPolygons }) ?? 0;
         Swal.fire({
           title: 'Añadir Texto / Colindante',
           html: `
             <div style="text-align:left; font-size:13px;">
               <label style="display:block; margin-bottom:4px; font-weight:600;">Texto (Nombre / Vía / Solar):</label>
               <input id="swal-txt-val" class="swal2-input" style="margin:0 0 12px 0; width:100%; box-sizing:border-box;" placeholder="Ej: MARIA ROSERO o CALLE SIN NOMBRE" autofocus>
-              <label style="display:block; margin-bottom:4px; font-weight:600;">Ángulo de Rotación (txtangle °):</label>
-              <input id="swal-txt-ang" type="number" class="swal2-input" style="margin:0; width:100%; box-sizing:border-box;" value="0" min="-180" max="180">
+              <label style="display:block; margin-bottom:4px; font-weight:600;">Ángulo de Rotación (txtangle ° — auto-detectado paralelo):</label>
+              <input id="swal-txt-ang" type="number" step="0.5" class="swal2-input" style="margin:0; width:100%; box-sizing:border-box;" value="${autoParallelAngle}" min="-180" max="180">
             </div>
           `,
           showCancelButton: true,
@@ -695,17 +776,209 @@ export default function QgisLinderosEditor({
   }, [textoFeatures, onUpdateTexts, pushHistory]);
 
   const handleLineVertexDrag = useCallback((lineIdx, vertIdx, e) => {
-    const newLatLng = e.target.getLatLng();
+    const rawLL = e.target.getLatLng();
+    const snappedPair = snapEnabled
+      ? findMagneticSnap([rawLL.lat, rawLL.lng], map, snapContextRef.current, 12).latLng
+      : [rawLL.lat, rawLL.lng];
     pushHistory();
     const updatedLines = [...linderosLines];
     const targetLine = updatedLines[lineIdx];
     if (targetLine && targetLine.geometry) {
       const coords = [...targetLine.geometry.coordinates];
-      coords[vertIdx] = [newLatLng.lng, newLatLng.lat];
+      const isUtm = coords[vertIdx] && (Math.abs(coords[vertIdx][0]) > 180 || Math.abs(coords[vertIdx][1]) > 90);
+      coords[vertIdx] = isUtm
+        ? proj4('EPSG:4326', 'EPSG:32717', [snappedPair[1], snappedPair[0]])
+        : [snappedPair[1], snappedPair[0]];
       updatedLines[lineIdx] = { ...targetLine, _cachedLatLngs: null, geometry: { ...targetLine.geometry, coordinates: coords } };
       if (onUpdateLines) onUpdateLines(updatedLines);
     }
+  }, [linderosLines, onUpdateLines, pushHistory, snapEnabled, map]);
+
+  const handleInsertLineVertex = useCallback((lineIdx, insertIdx, latlngObj) => {
+    const targetLine = linderosLines[lineIdx];
+    if (!targetLine?.geometry?.coordinates) return;
+    pushHistory();
+    const coords = [...targetLine.geometry.coordinates];
+    const isUtm = coords[0] && (Math.abs(coords[0][0]) > 180 || Math.abs(coords[0][1]) > 90);
+    const newCoord = isUtm
+      ? proj4('EPSG:4326', 'EPSG:32717', [latlngObj.lng, latlngObj.lat])
+      : [latlngObj.lng, latlngObj.lat];
+    coords.splice(insertIdx, 0, newCoord);
+    const updatedLines = [...linderosLines];
+    updatedLines[lineIdx] = { ...targetLine, _cachedLatLngs: null, geometry: { ...targetLine.geometry, coordinates: coords } };
+    if (onUpdateLines) onUpdateLines(updatedLines);
   }, [linderosLines, onUpdateLines, pushHistory]);
+
+  const handleDeleteLineVertex = useCallback((lineIdx, vertIdx) => {
+    const targetLine = linderosLines[lineIdx];
+    if (!targetLine?.geometry?.coordinates) return;
+    if (targetLine.geometry.coordinates.length <= 2) {
+      Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: 'Una línea necesita al menos 2 vértices', showConfirmButton: false, timer: 1800 });
+      return;
+    }
+    pushHistory();
+    const coords = targetLine.geometry.coordinates.filter((_, i) => i !== vertIdx);
+    const updatedLines = [...linderosLines];
+    updatedLines[lineIdx] = { ...targetLine, _cachedLatLngs: null, geometry: { ...targetLine.geometry, coordinates: coords } };
+    if (onUpdateLines) onUpdateLines(updatedLines);
+  }, [linderosLines, onUpdateLines, pushHistory]);
+
+  const handleUpdatePolygonStyle = useCallback((polyIdx, styleUpdates) => {
+    const pf = prediosPolygons[polyIdx];
+    if (!pf || !onUpdatePredios) return;
+    pushHistory();
+    const updated = [...prediosPolygons];
+    updated[polyIdx] = { ...pf, _style: { ...(pf._style || {}), ...styleUpdates } };
+    onUpdatePredios(updated);
+  }, [prediosPolygons, onUpdatePredios, pushHistory]);
+
+  // Guardar / Abrir Proyectos Completos en PostgreSQL (catastro.qgis_proyecto + catastro.texto)
+  const handleSaveProjectToDB = async () => {
+    const token = localStorage.getItem('catastro_token');
+    if (!token) return;
+    const { value: projName, isConfirmed } = await Swal.fire({
+      title: '☁️ Guardar Proyecto QGIS en Base de Datos',
+      input: 'text',
+      inputLabel: 'Nombre del Proyecto QGIS (compartido en tu empresa):',
+      inputValue: layerName || 'Proyecto Linderos',
+      showCancelButton: true,
+      confirmButtonText: 'Guardar en PostGIS',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#16a34a',
+      inputValidator: (v) => (!v || !v.trim() ? 'Escribe un nombre para el proyecto' : null)
+    });
+    if (!isConfirmed || !projName) return;
+
+    try {
+      // Sincronizar también textos en catastro.texto
+      if (onSaveLayer) {
+        try { await onSaveLayer(); } catch (e) { console.warn('Aviso guardando textos:', e); }
+      }
+      const cleanLines = linderosLines.map(({ _cachedLatLngs, ...rest }) => rest);
+      const cleanPolys = prediosPolygons.map(({ _cachedLatLngs, ...rest }) => rest);
+
+      const res = await fetch(`${API_URL}/api/qgis-proyectos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          id: activeDbProjectId,
+          nombre: projName.trim(),
+          empresa_id: activeEmpresaId,
+          proyecto_id: activeProyectoId,
+          lineas: cleanLines,
+          poligonos: cleanPolys,
+          config_simbologia: { textFontScale, hideTextPoints }
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'No se pudo guardar en PostgreSQL');
+      }
+      const saved = await res.json();
+      setActiveDbProjectId(saved.id);
+      if (onChangeLayerName) onChangeLayerName(saved.nombre);
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', titleText: `Proyecto "${saved.nombre}" guardado en PostGIS`, showConfirmButton: false, timer: 2400 });
+    } catch (err) {
+      Swal.fire('Error', err.message || 'No se pudo guardar el proyecto en BD.', 'error');
+    }
+  };
+
+  const handleLoadProjectFromDB = async () => {
+    const token = localStorage.getItem('catastro_token');
+    if (!token) return;
+    try {
+      const params = new URLSearchParams();
+      if (activeEmpresaId) params.set('empresa_id', activeEmpresaId);
+      if (activeProyectoId) params.set('proyecto_id', activeProyectoId);
+      const res = await fetch(`${API_URL}/api/qgis-proyectos?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) throw new Error('No se pudo consultar la lista de proyectos QGIS.');
+      const list = await res.json();
+      if (!Array.isArray(list) || list.length === 0) {
+        Swal.fire('Sin proyectos guardados', 'Aún no hay proyectos QGIS guardados en Base de Datos para tu empresa. Usa "Guardar Proyecto en BD" primero.', 'info');
+        return;
+      }
+
+      const optsHtml = list.map(p => {
+        const fecha = p.fecha_modificacion ? new Date(p.fecha_modificacion).toLocaleString('es-EC') : '';
+        return `<option value="${p.id}">${escapeHtml(p.nombre)} — ${p.total_poligonos} pol., ${p.total_lineas} lín. (${escapeHtml(p.autor)} · ${escapeHtml(fecha)})</option>`;
+      }).join('');
+
+      const { value: chosenId, isConfirmed } = await Swal.fire({
+        title: '📂 Abrir Proyecto QGIS desde PostGIS',
+        html: `
+          <div style="text-align:left; font-size:13px;">
+            <label style="display:block; font-weight:700; margin-bottom:6px;">Selecciona un proyecto guardado:</label>
+            <select id="swal-qgis-db-proj" class="swal2-input" style="width:100%; margin:0; height:40px; font-size:12.5px;">
+              ${optsHtml}
+            </select>
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: 'Abrir Proyecto',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#2563eb',
+        preConfirm: () => document.getElementById('swal-qgis-db-proj')?.value
+      });
+      if (!isConfirmed || !chosenId) return;
+
+      const detRes = await fetch(`${API_URL}/api/qgis-proyectos/${chosenId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!detRes.ok) throw new Error('No se pudo descargar el proyecto QGIS.');
+      const det = await detRes.json();
+
+      pushHistory();
+      if (onUpdateLines) onUpdateLines(det.lineas || []);
+      if (onUpdatePredios) onUpdatePredios(det.poligonos || []);
+      if (det.config_simbologia?.textFontScale) setTextFontScale(det.config_simbologia.textFontScale);
+      if (det.config_simbologia?.hideTextPoints !== undefined) setHideTextPoints(det.config_simbologia.hideTextPoints);
+      setActiveDbProjectId(det.id);
+      if (onChangeLayerName && det.nombre) onChangeLayerName(det.nombre);
+
+      const sample = [];
+      (det.poligonos || []).slice(0, 30).forEach(p => {
+        const r = p.geometry?.type === 'Polygon' ? p.geometry.coordinates?.[0] : p.geometry?.coordinates?.[0]?.[0];
+        if (r?.[0]) sample.push(coordToLatLng(r[0]));
+      });
+      (det.lineas || []).slice(0, 30).forEach(l => {
+        if (l.geometry?.coordinates?.[0]) sample.push(coordToLatLng(l.geometry.coordinates[0]));
+      });
+      if (sample.length > 0 && map) {
+        map.fitBounds(L.latLngBounds(sample), { padding: [50, 50], maxZoom: 18 });
+      }
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', titleText: `Proyecto "${det.nombre}" cargado`, showConfirmButton: false, timer: 2200 });
+    } catch (err) {
+      Swal.fire('Error', err.message || 'No se pudo cargar el proyecto.', 'error');
+    }
+  };
+
+  const handleExportQgisModal = async () => {
+    const { isConfirmed, isDenied } = await Swal.fire({
+      title: '📥 Exportar Espacio de Trabajo QGIS',
+      text: `Se exportarán ${prediosPolygons.length} polígono(s), ${linderosLines.length} línea(s) y ${textoFeatures.length} texto(s) en coordenadas UTM Zona 17S (EPSG:32717).`,
+      icon: 'question',
+      showDenyButton: true,
+      showCancelButton: true,
+      confirmButtonText: '📁 Shapefile (.zip con txtangle)',
+      denyButtonText: '📐 AutoCAD (.dxf con textos rotados)',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#16a34a',
+      denyButtonColor: '#ea580c'
+    });
+    try {
+      if (isConfirmed) {
+        await exportQgisToShapefileZip({ polygons: prediosPolygons, lines: linderosLines, texts: textoFeatures, layerName });
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Shapefile (.zip) descargado en UTM 17S', showConfirmButton: false, timer: 2200 });
+      } else if (isDenied) {
+        exportQgisToDXF({ polygons: prediosPolygons, lines: linderosLines, texts: textoFeatures, layerName });
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Archivo CAD (.dxf) descargado en UTM 17S', showConfirmButton: false, timer: 2200 });
+      }
+    } catch (err) {
+      Swal.fire('Aviso', err.message || 'No se pudo exportar.', 'warning');
+    }
+  };
 
   // Guarda el anillo exterior editado de un polígono local, respetando su CRS original (UTM 32717 o grados)
   const handlePolygonRingCommit = useCallback((polyIdx, openRingLatLngs) => {
@@ -741,7 +1014,7 @@ export default function QgisLinderosEditor({
     onUpdatePredios(updated);
   };
 
-  // Acercar el mapa a un texto o línea de la tabla local y seleccionarlo
+  // Acercar el mapa a un polígono, texto o línea de la tabla local y seleccionarlo
   const handleZoomToElement = (kind, idx) => {
     if (!map) return;
     if (kind === 'text') {
@@ -750,6 +1023,12 @@ export default function QgisLinderosEditor({
       if (!coords || coords.length < 2) return;
       const latLng = tf._latLng || coordToLatLng(coords);
       map.setView(latLng, Math.max(map.getZoom(), 19));
+    } else if (kind === 'polygon') {
+      const pf = prediosPolygons[idx];
+      const ring = pf?.geometry?.type === 'Polygon' ? pf.geometry.coordinates?.[0] : pf?.geometry?.coordinates?.[0]?.[0];
+      if (!ring?.length) return;
+      const pts = ring.map(coordToLatLng);
+      map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 19 });
     } else {
       const geom = linderosLines[idx]?.geometry;
       if (!geom?.coordinates) return;
@@ -1058,6 +1337,15 @@ export default function QgisLinderosEditor({
               <Hexagon size={13} /> Polígono
             </button>
 
+            <button
+              onClick={() => setSnapEnabled(s => !s)}
+              className={`qgis-bar-btn ${snapEnabled ? 'active' : ''}`}
+              style={snapEnabled ? { background: 'rgba(22, 163, 74, 0.14)', color: '#15803d', borderColor: 'rgba(22, 163, 74, 0.4)', fontWeight: 700 } : undefined}
+              title="Imán Magnético (Snapping) hacia vértices y linderos de todas las capas visibles"
+            >
+              <Magnet size={13} /> Imán
+            </button>
+
             <span style={{ width: '1px', alignSelf: 'stretch', background: 'var(--card-border, rgba(0,0,0,0.12))', margin: '0 2px' }} />
 
             <button
@@ -1104,8 +1392,11 @@ export default function QgisLinderosEditor({
                 >
                   {[
                     { icon: <Upload size={14} />, label: 'Subir Shapefile (.zip) o GeoJSON', onClick: () => fileInputRef.current?.click() },
-                    onOpenServerLayersPicker && { icon: <FolderOpen size={14} />, label: 'Cargar capas ya subidas', onClick: onOpenServerLayersPicker },
-                    { icon: <Table2 size={14} />, label: `Tabla de linderos y textos (${linderosLines.length + textoFeatures.length})`, onClick: () => setShowLinderosTable(!showLinderosTable) },
+                    onOpenServerLayersPicker && { icon: <FolderOpen size={14} />, label: 'Cargar capas ya subidas / SQL', onClick: onOpenServerLayersPicker },
+                    { icon: <Database size={14} />, label: 'Guardar proyecto completo en BD', onClick: handleSaveProjectToDB },
+                    { icon: <FolderOpen size={14} />, label: 'Abrir proyecto QGIS desde BD', onClick: handleLoadProjectFromDB },
+                    { icon: <Download size={14} />, label: 'Exportar a Shapefile (.zip) o CAD (.dxf)', onClick: handleExportQgisModal },
+                    { icon: <Table2 size={14} />, label: `Tabla de atributos (${prediosPolygons.length + linderosLines.length + textoFeatures.length})`, onClick: () => setShowLinderosTable(!showLinderosTable) },
                     textoFeatures.length > 0 && { icon: <Palette size={14} />, label: 'Estilo de todos los textos', onClick: () => { setShowBulkTextStyle(true); setSelectedElement(null); } },
                     {
                       icon: <Move size={14} />, label: 'Mover todo con punto base', onClick: () => {
@@ -1184,16 +1475,22 @@ export default function QgisLinderosEditor({
         </div>
       )}
 
-      {/* 2. CAPA AISLADA DE PREVISUALIZACIÓN CON MOUSE */}
-      <QgisDrawRubberband isEditing={isEditing} activeTool={activeTool} drawBuffer={drawBuffer} baseOrigin={baseOrigin} />
+      {/* 2. CAPA AISLADA DE PREVISUALIZACIÓN CON MOUSE E IMÁN MAGNÉTICO */}
+      <QgisDrawRubberband isEditing={isEditing} activeTool={activeTool} drawBuffer={drawBuffer} baseOrigin={baseOrigin} snapEnabled={snapEnabled} snapContextRef={snapContextRef} />
 
-      {/* 3. POLÍGONOS LOCALES */}
-      {preparedPolygons.map(p => (
-        selectedPolygonData?.idx === p.idx ? null : (
+      {/* 3. POLÍGONOS LOCALES CON SIMBOLOGÍA CONFIGURABLE ("Sin Simbología" / "Solo Contorno 0%" / Color) */}
+      {preparedPolygons.map(p => {
+        if (selectedPolygonData?.idx === p.idx) return null;
+        const pStyle = prediosPolygons[p.idx]?._style || {};
+        if (pStyle.sinSimbologia) return null;
+        const strokeCol = pStyle.color || '#e11d48';
+        const fillOp = pStyle.fillOpacity !== undefined ? Number(pStyle.fillOpacity) : 0.35;
+        const dashArray = pStyle.dashType === 'dashed' ? '8, 6' : pStyle.dashType === 'dashdot' ? '10, 4, 2, 4' : null;
+        return (
           <Polygon
             key={`qp-${p.key}`}
             positions={p.positions}
-            pathOptions={{ color: '#e11d48', fillColor: '#fda4af', fillOpacity: 0.35, weight: 2.5 }}
+            pathOptions={{ color: strokeCol, fillColor: strokeCol, fillOpacity: fillOp, weight: pStyle.weight || 2.5, dashArray }}
             eventHandlers={{
               click: (e) => {
                 if (!canSelectGeometries) return;
@@ -1201,7 +1498,6 @@ export default function QgisLinderosEditor({
                 setSelectedElement({ type: 'polygon', index: p.idx });
                 if (activeTool !== 'edit_vertex') setActiveTool('edit_vertex');
               },
-              // Doble clic en modo edición: editar los vértices del polígono local
               dblclick: (e) => {
                 if (!isEditing) return;
                 L.DomEvent.stopPropagation(e);
@@ -1211,8 +1507,8 @@ export default function QgisLinderosEditor({
               }
             }}
           />
-        )
-      ))}
+        );
+      })}
 
       {/* 3B. VÉRTICES EDITABLES DEL POLÍGONO SELECCIONADO */}
       {selectedPolygonData && (
@@ -1264,6 +1560,8 @@ export default function QgisLinderosEditor({
           latLngs={selectedLineData.latLngs}
           style={selectedLineData.style}
           onVertexDragEnd={(vIdx, e) => handleLineVertexDrag(selectedLineData.idx, vIdx, e)}
+          onInsertVertex={(insIdx, ll) => handleInsertLineVertex(selectedLineData.idx, insIdx, ll)}
+          onDeleteVertex={(vIdx) => handleDeleteLineVertex(selectedLineData.idx, vIdx)}
         />
       )}
 
@@ -1317,6 +1615,25 @@ export default function QgisLinderosEditor({
                   <span style={{ color: '#0284c7', fontWeight: 700 }}>{textoFeatures[selectedElement.index]?.properties?.txtangle || 0}°</span>
                 </div>
                 <DeferredInput key={`ang-${selectedElement.index}`} type="range" min="-180" max="180" parse={parseFloat} value={textoFeatures[selectedElement.index]?.properties?.txtangle || 0} onCommit={v => handleUpdateTextAngle(selectedElement.index, v)} style={{ width: '100%', accentColor: '#0284c7' }} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tf = textoFeatures[selectedElement.index];
+                    const ll = tf?._latLng || (tf?.geometry?.coordinates ? coordToLatLng(tf.geometry.coordinates) : null);
+                    const autoAng = computeParallelLineAngle(ll, map, { lines: linderosLines, polygons: prediosPolygons });
+                    if (autoAng !== null) {
+                      pushHistory();
+                      handleUpdateTextAngle(selectedElement.index, autoAng);
+                    } else {
+                      Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'No hay linderos cercanos para alinear', showConfirmButton: false, timer: 1800 });
+                    }
+                  }}
+                  className="qgis-bar-btn"
+                  style={{ width: '100%', justifyContent: 'center', marginTop: '4px', fontSize: '10.5px', color: '#0284c7' }}
+                  title="Alinear automáticamente el ángulo paralelo al lindero o polígono más cercano"
+                >
+                  <Compass size={12} /> Alinear paralelo al lindero
+                </button>
               </div>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
@@ -1363,6 +1680,44 @@ export default function QgisLinderosEditor({
                   <b>{selectedPolygonData.areaM2.toLocaleString('es-EC', { maximumFractionDigits: 2 })} m² ({(selectedPolygonData.areaM2 / 10000).toLocaleString('es-EC', { maximumFractionDigits: 4 })} ha)</b>
                 </div>
               )}
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>Simbología de Polígono:</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '3px', marginBottom: '6px' }}>
+                  {[
+                    { label: 'Relleno', apply: { sinSimbologia: false, fillOpacity: 0.35 } },
+                    { label: 'Solo Borde', apply: { sinSimbologia: false, fillOpacity: 0 } },
+                    { label: 'Sin Símbolo', apply: { sinSimbologia: true } }
+                  ].map(m => (
+                    <button
+                      key={m.label}
+                      type="button"
+                      onClick={() => handleUpdatePolygonStyle(selectedPolygonData.idx, m.apply)}
+                      className="qgis-bar-btn"
+                      style={{ justifyContent: 'center', fontSize: '10px', padding: '3px 4px' }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <input
+                    type="color"
+                    value={prediosPolygons[selectedPolygonData.idx]?._style?.color || '#e11d48'}
+                    onChange={e => handleUpdatePolygonStyle(selectedPolygonData.idx, { color: e.target.value, sinSimbologia: false })}
+                    style={{ width: '28px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                  />
+                  <select
+                    value={prediosPolygons[selectedPolygonData.idx]?._style?.dashType || 'solid'}
+                    onChange={e => handleUpdatePolygonStyle(selectedPolygonData.idx, { dashType: e.target.value })}
+                    className="input-dynamic"
+                    style={{ flex: 1, padding: '3px 5px', fontSize: '10.5px' }}
+                  >
+                    <option value="solid">Borde Continuo</option>
+                    <option value="dashed">Borde Segmentado</option>
+                    <option value="dashdot">Raya-Punto</option>
+                  </select>
+                </div>
+              </div>
               <div style={{ color: 'var(--text-muted, #64748b)', fontSize: '10px', lineHeight: 1.4 }}>
                 ▪ Arrastra un vértice para moverlo.<br />
                 ● Arrastra un punto medio para insertar un vértice.<br />
@@ -1401,77 +1756,152 @@ export default function QgisLinderosEditor({
         </div>
       )}
 
-      {/* 7. MODAL TABLA DE ATRIBUTOS: LINDEROS */}
-      {showLinderosTable && (
-        <div
-          ref={tablePanelRef}
-          className="qgis-themed-card"
-          onPointerDown={e => e.stopPropagation()}
-          onClick={e => e.stopPropagation()}
-          style={{ position: 'absolute', bottom: '20px', left: '20px', zIndex: 1100, borderRadius: '10px', width: '480px', maxWidth: '90vw', maxHeight: '320px', display: 'flex', flexDirection: 'column', fontFamily: "'Inter', sans-serif" }}
-        >
-          <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Table2 size={15} color="#0284c7" />
-              Tabla Local: Linderos ({linderosLines.length}) y Textos ({textoFeatures.length})
-            </div>
-            <button onClick={() => setShowLinderosTable(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}><X size={15} /></button>
-          </div>
-          <div style={{ overflowY: 'auto', padding: '10px', fontSize: '11px' }}>
-            {linderosLines.length === 0 && textoFeatures.length === 0 ? (
-              <div style={{ textAlign: 'center', color: 'var(--text-muted, #64748b)', padding: '16px' }}>
-                No hay elementos locales aún. Usa <b>"+ Línea"</b>, <b>"+ Texto"</b> o <b>"Shape (.zip)"</b>.
+      {/* 7. MODAL TABLA DE ATRIBUTOS COMPLETA (POLÍGONOS, LINDEROS Y TEXTOS CON BUSCADOR Y PAGINACIÓN) */}
+      {showLinderosTable && (() => {
+        const q = tableSearch.trim().toLowerCase();
+        const combinedRows = [];
+        prediosPolygons.forEach((pf, idx) => {
+          const name = pf.properties?.nombre || pf.properties?.propietario || `Polígono #${idx + 1}`;
+          if (!q || String(name).toLowerCase().includes(q) || 'polígono'.includes(q)) {
+            combinedRows.push({ kind: 'polygon', idx, name, item: pf });
+          }
+        });
+        linderosLines.forEach((lf, idx) => {
+          const name = lf.properties?.nombre || `Tramo #${idx + 1}`;
+          if (!q || String(name).toLowerCase().includes(q) || 'línea'.includes(q)) {
+            combinedRows.push({ kind: 'line', idx, name, item: lf });
+          }
+        });
+        textoFeatures.forEach((tf, idx) => {
+          const name = tf.properties?.texto || tf._parsedText || '';
+          if (!q || String(name).toLowerCase().includes(q) || 'texto'.includes(q)) {
+            combinedRows.push({ kind: 'text', idx, name, item: tf });
+          }
+        });
+
+        const pageSize = 100;
+        const totalPages = Math.max(1, Math.ceil(combinedRows.length / pageSize));
+        const safePage = Math.min(tablePage, totalPages - 1);
+        const pageRows = combinedRows.slice(safePage * pageSize, (safePage + 1) * pageSize);
+
+        return (
+          <div
+            ref={tablePanelRef}
+            className="qgis-themed-card"
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+            style={{ position: 'absolute', bottom: '20px', left: '20px', zIndex: 1100, borderRadius: '10px', width: '520px', maxWidth: '92vw', maxHeight: '360px', display: 'flex', flexDirection: 'column', fontFamily: "'Inter', sans-serif" }}
+          >
+            <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Table2 size={15} color="#0284c7" />
+                Tabla QGIS ({combinedRows.length} elem. — Pol: {prediosPolygons.length}, Lín: {linderosLines.length}, Txt: {textoFeatures.length})
               </div>
-            ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.12))', color: 'var(--text-muted, #64748b)' }}>
-                    <th style={{ padding: '5px' }}>Tipo</th>
-                    <th style={{ padding: '5px' }}>Nombre / Texto</th>
-                    <th style={{ padding: '5px' }}>Estilo / Ángulo</th>
-                    <th style={{ padding: '5px', textAlign: 'right' }}>Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {linderosLines.slice(0, 100).map((lf, idx) => (
-                    <tr key={`tbl-l-${idx}`} style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.06))' }}>
-                      <td style={{ padding: '5px', color: '#0284c7', fontWeight: 600 }}>Línea</td>
-                      <td style={{ padding: '5px' }}>{lf.properties?.nombre || `Tramo #${idx + 1}`}</td>
-                      <td style={{ padding: '5px' }}>
-                        <select value={lf._style?.dashType || 'solid'} onChange={e => handleUpdateLineStyle(idx, { dashType: e.target.value })} className="input-dynamic" style={{ padding: '2px 4px', fontSize: '10px' }}>
-                          <option value="solid">Continua</option>
-                          <option value="dashed">Segmentada</option>
-                          <option value="dotted">Punteada</option>
-                          <option value="dashdot">Raya-Punto</option>
-                        </select>
-                      </td>
-                      <td style={{ padding: '5px', textAlign: 'right' }}>
-                        <button onClick={() => handleZoomToElement('line', idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
-                        <button onClick={() => { pushHistory(); onUpdateLines(linderosLines.filter((_, i) => i !== idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
-                      </td>
+              <button onClick={() => setShowLinderosTable(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}><X size={15} /></button>
+            </div>
+
+            <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.08))', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <input
+                type="text"
+                placeholder="🔍 Buscar polígono, lindero o nombre..."
+                value={tableSearch}
+                onChange={e => { setTableSearch(e.target.value); setTablePage(0); }}
+                className="input-dynamic"
+                style={{ flex: 1, padding: '4px 8px', fontSize: '11px' }}
+              />
+              {totalPages > 1 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', whiteSpace: 'nowrap' }}>
+                  <button disabled={safePage === 0} onClick={() => setTablePage(p => Math.max(0, p - 1))} className="qgis-bar-btn" style={{ padding: '2px 6px' }}>◀</button>
+                  <span>{safePage + 1}/{totalPages}</span>
+                  <button disabled={safePage >= totalPages - 1} onClick={() => setTablePage(p => Math.min(totalPages - 1, p + 1))} className="qgis-bar-btn" style={{ padding: '2px 6px' }}>▶</button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ overflowY: 'auto', padding: '8px 10px', fontSize: '11px' }}>
+              {combinedRows.length === 0 ? (
+                <div style={{ textAlign: 'center', color: 'var(--text-muted, #64748b)', padding: '16px' }}>
+                  No se encontraron elementos para mostrar.
+                </div>
+              ) : (
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.12))', color: 'var(--text-muted, #64748b)' }}>
+                      <th style={{ padding: '5px' }}>Tipo</th>
+                      <th style={{ padding: '5px' }}>Nombre / Texto</th>
+                      <th style={{ padding: '5px' }}>Estilo / Ángulo</th>
+                      <th style={{ padding: '5px', textAlign: 'right' }}>Acción</th>
                     </tr>
-                  ))}
-                  {textoFeatures.slice(0, 100).map((tf, idx) => (
-                    <tr key={`tbl-t-${idx}`} style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.06))' }}>
-                      <td style={{ padding: '5px', color: '#d97706', fontWeight: 600 }}>Texto</td>
-                      <td style={{ padding: '5px' }}>
-                        <input type="text" value={tf.properties?.texto || tf._parsedText || ''} onChange={e => handleUpdateTextString(idx, e.target.value)} className="input-dynamic" style={{ padding: '2px 5px', fontSize: '10px', width: '120px' }} />
-                      </td>
-                      <td style={{ padding: '5px' }}>
-                        <input type="number" value={tf.properties?.txtangle || 0} onChange={e => handleUpdateTextAngle(idx, parseFloat(e.target.value))} className="input-dynamic" style={{ padding: '2px 4px', fontSize: '10px', width: '48px' }} />°
-                      </td>
-                      <td style={{ padding: '5px', textAlign: 'right' }}>
-                        <button onClick={() => handleZoomToElement('text', idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
-                        <button onClick={() => { pushHistory(); onUpdateTexts(textoFeatures.filter((_, i) => i !== idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+                  </thead>
+                  <tbody>
+                    {pageRows.map((row) => {
+                      if (row.kind === 'polygon') {
+                        return (
+                          <tr key={`tbl-p-${row.idx}`} style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.06))' }}>
+                            <td style={{ padding: '5px', color: '#e11d48', fontWeight: 600 }}>Polígono</td>
+                            <td style={{ padding: '5px' }}>
+                              <input type="text" value={row.name} onChange={e => handleUpdatePolygonName(row.idx, e.target.value)} className="input-dynamic" style={{ padding: '2px 5px', fontSize: '10px', width: '130px' }} />
+                            </td>
+                            <td style={{ padding: '5px' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdatePolygonStyle(row.idx, { fillOpacity: (row.item._style?.fillOpacity ?? 0.35) === 0 ? 0.35 : 0 })}
+                                className="qgis-bar-btn"
+                                style={{ padding: '2px 6px', fontSize: '9.5px' }}
+                              >
+                                {(row.item._style?.fillOpacity ?? 0.35) === 0 ? 'Solo Borde' : 'Con Relleno'}
+                              </button>
+                            </td>
+                            <td style={{ padding: '5px', textAlign: 'right' }}>
+                              <button onClick={() => handleZoomToElement('polygon', row.idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
+                              <button onClick={() => { pushHistory(); onUpdatePredios(prediosPolygons.filter((_, i) => i !== row.idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
+                            </td>
+                          </tr>
+                        );
+                      }
+                      if (row.kind === 'line') {
+                        return (
+                          <tr key={`tbl-l-${row.idx}`} style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.06))' }}>
+                            <td style={{ padding: '5px', color: '#0284c7', fontWeight: 600 }}>Línea</td>
+                            <td style={{ padding: '5px' }}>{row.name}</td>
+                            <td style={{ padding: '5px' }}>
+                              <select value={row.item._style?.dashType || 'solid'} onChange={e => handleUpdateLineStyle(row.idx, { dashType: e.target.value })} className="input-dynamic" style={{ padding: '2px 4px', fontSize: '10px' }}>
+                                <option value="solid">Continua</option>
+                                <option value="dashed">Segmentada</option>
+                                <option value="dotted">Punteada</option>
+                                <option value="dashdot">Raya-Punto</option>
+                              </select>
+                            </td>
+                            <td style={{ padding: '5px', textAlign: 'right' }}>
+                              <button onClick={() => handleZoomToElement('line', row.idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
+                              <button onClick={() => { pushHistory(); onUpdateLines(linderosLines.filter((_, i) => i !== row.idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
+                            </td>
+                          </tr>
+                        );
+                      }
+                      return (
+                        <tr key={`tbl-t-${row.idx}`} style={{ borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.06))' }}>
+                          <td style={{ padding: '5px', color: '#d97706', fontWeight: 600 }}>Texto</td>
+                          <td style={{ padding: '5px' }}>
+                            <input type="text" value={row.name} onChange={e => handleUpdateTextString(row.idx, e.target.value)} className="input-dynamic" style={{ padding: '2px 5px', fontSize: '10px', width: '130px' }} />
+                          </td>
+                          <td style={{ padding: '5px' }}>
+                            <input type="number" value={row.item.properties?.txtangle || 0} onChange={e => handleUpdateTextAngle(row.idx, parseFloat(e.target.value))} className="input-dynamic" style={{ padding: '2px 4px', fontSize: '10px', width: '48px' }} />°
+                          </td>
+                          <td style={{ padding: '5px', textAlign: 'right' }}>
+                            <button onClick={() => handleZoomToElement('text', row.idx)} title="Acercar en el mapa" style={{ background: 'transparent', border: 'none', color: '#0284c7', cursor: 'pointer', marginRight: '4px' }}><LocateFixed size={13} /></button>
+                            <button onClick={() => { pushHistory(); onUpdateTexts(textoFeatures.filter((_, i) => i !== row.idx)); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={13} /></button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }

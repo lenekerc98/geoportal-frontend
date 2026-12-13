@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { GeoJSON } from 'react-leaflet';
 import L from 'leaflet';
 import { buildCapaAdicionalPopupHtml } from '../../utils/popupHtml';
 import { getFeatId } from '../../utils/featureId';
 import { getFeatureDisplayName } from '../Toolbars/FeatureContextMenu';
+import { QgisCanvasTextLayer } from '../../../../components/MapViewer/QgisCanvasLayers';
+import { buildDynamicLayerLabels, getCategoryColor } from '../../../../utils/qgisWorkspaceUtils';
 
 /**
  * Una capa adicional o límite (cantonal/parroquial) dibujada en el mapa:
@@ -17,35 +19,59 @@ export default function CapaAdicionalLayer({
   const st = layerStyle || {};
   const fColor = st.color || capa.color || (capa.tipo_capa === 'limite_cantonal' ? '#ef4444' : capa.tipo_capa === 'limite_parroquial' ? '#06b6d4' : '#a855f7');
   const bColor = st.borderColor || capa.borde_color || fColor;
-  const fOp = st.opacity !== undefined ? Number(st.opacity) : (capa.opacidad !== undefined ? Number(capa.opacidad) : 0.35);
+  const fOp = st.opacity !== undefined
+    ? Number(st.opacity)
+    : (st.opacidad !== undefined ? Number(st.opacidad) : (capa.opacidad !== undefined ? Number(capa.opacidad) : 0.35));
   const bWeight = st.weight || capa.borde_grosor || (capa.tipo_capa?.startsWith('limite') ? 3 : 2);
+  const sinSimbologia = !!st.sinSimbologia;
+  const categorizadoPor = st.categorizadoPor || '';
+  const etiquetaCampo = st.etiquetaCampo || '';
+  const dashArray = st.dashType === 'dashed' ? '8, 6' : st.dashType === 'dashdot' ? '10, 4, 2, 4' : null;
+
+  const dynamicLabels = useMemo(() => {
+    if (!etiquetaCampo || !data) return [];
+    return buildDynamicLayerLabels(data, etiquetaCampo, '#0f172a');
+  }, [data, etiquetaCampo]);
 
   return (
-    <GeoJSON
-      key={`${capa.tabla_db}-${fColor}-${fOp}-${bColor}-${bWeight}-${hiddenCount}-${featureStylesRevision}`}
-      data={data}
-      filter={(f) => {
-        const featId = getFeatId(f);
-        return !hiddenFeatureSet.has(String(featId));
-      }}
-      style={(feature) => {
-        const featId = getFeatId(feature);
-        const featCustomStyle = getFeatureCustomStyle(capa.tabla_db, featId, feature);
-        const polyColor = featCustomStyle?.color || fColor;
-        const polyBorderColor = featCustomStyle?.borderColor || featCustomStyle?.color || bColor;
-        const polyOpacity = featCustomStyle?.opacidad !== undefined
-          ? Number(featCustomStyle.opacidad)
-          : (featCustomStyle?.opacity !== undefined ? Number(featCustomStyle.opacity) : fOp);
-        const polyWeight = featCustomStyle?.borde_grosor || featCustomStyle?.weight || bWeight;
+    <>
+      {etiquetaCampo && dynamicLabels.length > 0 && (
+        <QgisCanvasTextLayer
+          items={dynamicLabels}
+          visible={true}
+          minZoom={14}
+          forceShowAllZoom={true}
+          fontScale={1.0}
+        />
+      )}
+      {!sinSimbologia && (
+        <GeoJSON
+          key={`${capa.tabla_db}-${fColor}-${fOp}-${bColor}-${bWeight}-${st.dashType || 'solid'}-${categorizadoPor}-${hiddenCount}-${featureStylesRevision}`}
+          data={data}
+          filter={(f) => {
+            const featId = getFeatId(f);
+            return !hiddenFeatureSet.has(String(featId));
+          }}
+          style={(feature) => {
+            const featId = getFeatId(feature);
+            const featCustomStyle = getFeatureCustomStyle(capa.tabla_db, featId, feature);
+            const catColor = categorizadoPor ? getCategoryColor(feature?.properties?.[categorizadoPor]) : null;
+            const polyColor = featCustomStyle?.color || catColor || fColor;
+            const polyBorderColor = featCustomStyle?.borderColor || catColor || featCustomStyle?.color || bColor;
+            const polyOpacity = featCustomStyle?.opacidad !== undefined
+              ? Number(featCustomStyle.opacidad)
+              : (featCustomStyle?.opacity !== undefined ? Number(featCustomStyle.opacity) : fOp);
+            const polyWeight = featCustomStyle?.borde_grosor || featCustomStyle?.weight || bWeight;
 
-        const isSelected = featId && String(selectedPredioId) === String(featId);
-        return {
-          color: isSelected ? '#00ffff' : polyBorderColor,
-          weight: isSelected ? 4.5 : polyWeight,
-          fillColor: isSelected ? '#00ffff' : polyColor,
-          fillOpacity: isSelected ? 0.6 : polyOpacity
-        };
-      }}
+            const isSelected = featId && String(selectedPredioId) === String(featId);
+            return {
+              color: isSelected ? '#00ffff' : polyBorderColor,
+              weight: isSelected ? 4.5 : polyWeight,
+              dashArray: isSelected ? null : dashArray,
+              fillColor: isSelected ? '#00ffff' : polyColor,
+              fillOpacity: isSelected ? 0.6 : polyOpacity
+            };
+          }}
       pointToLayer={(feature, latlng) => {
         const featId = getFeatId(feature);
         const featCustomStyle = getFeatureCustomStyle(capa.tabla_db, featId, feature);
@@ -146,10 +172,12 @@ export default function CapaAdicionalLayer({
             featureIndex: featIdx >= 0 ? featIdx : 0,
             type: 'generico',
             layerName: capa.nombre_capa,
-            layerType: capa.tabla_db
-          });
+          layerType: capa.tabla_db
         });
-      }}
-    />
+      });
+    }}
+  />
+      )}
+    </>
   );
 }
