@@ -4,7 +4,7 @@ import Swal from 'sweetalert2';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, GeoJSON, ScaleControl, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
 import L from 'leaflet';
-import { Layers, X, MousePointer2, AlertCircle, CheckCircle2, MapPin, Boxes, Check, RotateCw } from 'lucide-react';
+import { Layers, X, AlertCircle, CheckCircle2, Boxes } from 'lucide-react';
 import proj4 from 'proj4';
 import shpwrite from '@mapbox/shp-write';
 
@@ -54,6 +54,8 @@ import SidebarContextMenu from './components/Sidebar/SidebarContextMenu';
 import GeoportalSidebar from './components/Sidebar/GeoportalSidebar';
 import MapDock from './components/Toolbars/MapDock';
 import DrawingToolsPanel from './components/Toolbars/DrawingToolsPanel';
+import PolygonDrawBar from './components/Toolbars/PolygonDrawBar';
+import VertexEditBar from './components/Toolbars/VertexEditBar';
 import useOfflineSync from './hooks/useOfflineSync';
 import GdalTaskTracker from './components/Map/GdalTaskTracker';
 import ReporteCodigoModal from './components/Modals/ReporteCodigoModal';
@@ -3900,253 +3902,42 @@ export default function Geoportal() {
       )}
 
       {isEditingPredioVertices && (
-        <div style={{
-          position: 'absolute',
-          top: '20px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 1000,
-          background: 'var(--bg-panel, #ffffff)',
-          backdropFilter: 'blur(12px)',
-          padding: '10px 22px',
-          borderRadius: '30px',
-          border: '1.5px solid #3b82f6',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '14px',
-          boxShadow: '0 8px 30px rgba(0,0,0,0.3)',
-          maxWidth: '96vw',
-          overflowX: 'auto'
-        }}>
-          <span style={{ color: 'var(--text-main)', fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <MousePointer2 size={16} color="#3b82f6" />
-            Arrastra los puntos azules para mover · arrastra un punto medio para insertar · clic derecho para eliminar ({editingVerticesPositions.length} puntos)
-          </span>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={handleApplyVertexEditing}
-              style={{
-                background: '#10b981',
-                color: '#ffffff',
-                border: 'none',
-                padding: '6px 16px',
-                borderRadius: '20px',
-                fontSize: '12px',
-                fontWeight: 'bold',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                boxShadow: '0 2px 8px rgba(16, 185, 129, 0.4)'
-              }}
-            >
-              <Check size={14} /> Aplicar
-            </button>
-            <button
-              type="button"
-              onClick={handleCancelVertexEditing}
-              style={{
-                background: 'var(--bg-main)',
-                color: 'var(--text-main)',
-                border: '1px solid var(--card-border)',
-                padding: '6px 14px',
-                borderRadius: '20px',
-                fontSize: '12px',
-                cursor: 'pointer'
-              }}
-            >
-              Cancelar
-            </button>
-          </div>
-        </div>
+        <VertexEditBar pointsCount={editingVerticesPositions.length} onApply={handleApplyVertexEditing} onCancel={handleCancelVertexEditing} />
       )}
 
       {isDrawingPredio && (
-        <div style={{
-          position: 'absolute',
-          top: '20px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 1005,
-          background: 'var(--bg-panel)',
-          backdropFilter: 'blur(12px)',
-          padding: '8px 18px',
-          borderRadius: '30px',
-          border: '1.5px solid var(--accent-color)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          boxShadow: '0 8px 30px rgba(0,0,0,0.45)',
-          maxWidth: '96vw',
-          overflowX: 'auto'
-        }}>
-          <MousePointer2 size={16} color="var(--accent-color)" />
-          <span style={{
-            background: drawPolygonTarget === 'qgis' ? '#ede9fe' : drawPolygonTarget === 'free' ? '#e0f2fe' : '#dcfce7',
-            color: drawPolygonTarget === 'qgis' ? '#6d28d9' : drawPolygonTarget === 'free' ? '#0369a1' : '#15803d',
-            padding: '2px 8px',
-            borderRadius: '999px',
-            fontSize: '11px',
-            fontWeight: 800,
-            whiteSpace: 'nowrap',
-            border: '1px solid rgba(0,0,0,0.08)'
-          }}>
-            {drawPolygonTarget === 'qgis' ? 'QGIS · Polígono' : drawPolygonTarget === 'free' ? 'Dibujo · Polígono' : 'Nuevo Predio'}
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{
-              background: drawPoints.length === 0 ? '#f59e0b' : '#0284c7',
-              color: '#ffffff',
-              padding: '2px 8px',
-              borderRadius: '6px',
-              fontWeight: '800',
-              fontSize: '11.5px',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.25)'
-            }}>
-              📍 Próximo Vértice: P{String(drawPoints.length + 1).padStart(2, '0')}
-            </span>
-            <span style={{ color: 'var(--text-main)', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' }}>
-              {drawPoints.length === 0 ? '(Vértice de Inicio)' : `(${drawPoints.length} vértice${drawPoints.length > 1 ? 's construidos' : ' construido'})`}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            style={{
-              padding: '6px 14px',
-              fontSize: '12px',
-              borderRadius: '20px',
-              background: '#10b981',
-              color: 'white',
-              border: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontWeight: '700',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 2px 8px rgba(16, 185, 129, 0.4)'
-            }}
-            onClick={handleCaptureGPSVertex}
-            title="Registrar mi ubicación física GPS actual como vértice"
-          >
-            <MapPin size={14} /> Vértice GPS {userAccuracy ? `(±${userAccuracy.toFixed(0)}m)` : ''}
-          </button>
-
-          <button
-            type="button"
-            disabled={drawPoints.length === 0 && drawPointsUndoRef.current.length === 0}
-            style={{
-              padding: '6px 11px',
-              fontSize: '12px',
-              borderRadius: '20px',
-              background: 'rgba(255, 255, 255, 0.1)',
-              color: 'var(--text-main)',
-              border: '1px solid var(--card-border)',
-              cursor: (drawPoints.length > 0 || drawPointsUndoRef.current.length > 0) ? 'pointer' : 'not-allowed',
-              opacity: (drawPoints.length > 0 || drawPointsUndoRef.current.length > 0) ? 1 : 0.45,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap'
-            }}
-            onClick={handleUndoDrawPoint}
-            title="Deshacer último vértice o movimiento (Ctrl+Z)"
-          >
-            <RotateCw size={13} style={{ transform: 'scaleX(-1)' }} /> Deshacer
-          </button>
-
-          <button
-            type="button"
-            disabled={drawPointsRedoRef.current.length === 0}
-            style={{
-              padding: '6px 10px',
-              fontSize: '12px',
-              borderRadius: '20px',
-              background: 'rgba(255, 255, 255, 0.1)',
-              color: 'var(--text-main)',
-              border: '1px solid var(--card-border)',
-              cursor: drawPointsRedoRef.current.length > 0 ? 'pointer' : 'not-allowed',
-              opacity: drawPointsRedoRef.current.length > 0 ? 1 : 0.45,
-              display: 'flex',
-              alignItems: 'center',
-              whiteSpace: 'nowrap'
-            }}
-            onClick={handleRedoDrawPoint}
-            title="Rehacer vértice (Ctrl+Y)"
-          >
-            <RotateCw size={13} />
-          </button>
-
-          {drawPolygonTarget === 'predio' && (
-            <button
-              type="button"
-              style={{
-                padding: '6px 11px',
-                fontSize: '12px',
-                borderRadius: '20px',
-                background: 'rgba(37, 99, 235, 0.12)',
-                color: 'var(--accent-color)',
-                border: '1px solid rgba(37, 99, 235, 0.3)',
-                cursor: 'pointer',
-                fontWeight: 700,
-                whiteSpace: 'nowrap'
-              }}
-              onClick={() => {
-                setIsDrawingPredio(false);
-                setIsSnapped(false);
-                setDrawPoints([]);
-                drawPointsUndoRef.current = [];
-                drawPointsRedoRef.current = [];
-                setMousePos(null);
-                setIsAddingPredio(true);
-              }}
-              title="Ingresar coordenadas UTM manualmente en el formulario"
-            >
-              Ficha Manual
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={drawPoints.length < 3}
-            style={{
-              padding: '6px 15px',
-              fontSize: '12px',
-              borderRadius: '20px',
-              background: drawPoints.length >= 3 ? 'var(--accent-color)' : 'rgba(100, 116, 139, 0.3)',
-              color: 'white',
-              border: 'none',
-              cursor: drawPoints.length >= 3 ? 'pointer' : 'not-allowed',
-              fontWeight: 'bold',
-              whiteSpace: 'nowrap'
-            }}
-            onClick={() => handleFinishDrawing(drawPoints)}
-          >
-            Finalizar ({drawPoints.length})
-          </button>
-          <button
-            type="button"
-            className="btn-cancel"
-            style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '20px', whiteSpace: 'nowrap' }}
-            onClick={() => {
-              const prevTarget = drawPolygonTarget;
-              setIsDrawingPredio(false);
-              setIsSnapped(false);
-              setDrawPoints([]);
-              drawPointsUndoRef.current = [];
-              drawPointsRedoRef.current = [];
-              setMousePos(null);
-              if (prevTarget === 'predio_form') {
-                setIsAddingPredio(true);
-              }
-            }}
-          >
-            Cancelar
-          </button>
-        </div>
+        <PolygonDrawBar
+          target={drawPolygonTarget}
+          pointsCount={drawPoints.length}
+          userAccuracy={userAccuracy}
+          canUndo={drawPoints.length > 0 || drawPointsUndoRef.current.length > 0}
+          canRedo={drawPointsRedoRef.current.length > 0}
+          onCaptureGps={handleCaptureGPSVertex}
+          onUndo={handleUndoDrawPoint}
+          onRedo={handleRedoDrawPoint}
+          onFichaManual={() => {
+            setIsDrawingPredio(false);
+            setIsSnapped(false);
+            setDrawPoints([]);
+            drawPointsUndoRef.current = [];
+            drawPointsRedoRef.current = [];
+            setMousePos(null);
+            setIsAddingPredio(true);
+          }}
+          onFinish={() => handleFinishDrawing(drawPoints)}
+          onCancel={() => {
+            const prevTarget = drawPolygonTarget;
+            setIsDrawingPredio(false);
+            setIsSnapped(false);
+            setDrawPoints([]);
+            drawPointsUndoRef.current = [];
+            drawPointsRedoRef.current = [];
+            setMousePos(null);
+            if (prevTarget === 'predio_form') {
+              setIsAddingPredio(true);
+            }
+          }}
+        />
       )}
 
       <div className="ui-overlay" style={{ pointerEvents: 'none' }}>
