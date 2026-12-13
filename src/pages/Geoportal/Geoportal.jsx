@@ -4,7 +4,7 @@ import Swal from 'sweetalert2';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, GeoJSON, ScaleControl, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
 import L from 'leaflet';
-import { Layers, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Layers, X, AlertCircle, CheckCircle2, Boxes } from 'lucide-react';
 import proj4 from 'proj4';
 import shpwrite from '@mapbox/shp-write';
 
@@ -252,10 +252,6 @@ export default function Geoportal() {
   const [freeDrawings, setFreeDrawings] = useState([]); // Array de bosquejos dibujados
   const [currentFreeDrawing, setCurrentFreeDrawing] = useState([]);
   const [showDrawingTools, setShowDrawingTools] = useState(false);
-  // Barra única vertical a la izquierda: plegada = solo iconos (se recuerda en el navegador)
-  const [dockCollapsed, setDockCollapsed] = useState(() => localStorage.getItem('geoportal_dock_collapsed') === '1');
-  // Contenedor dentro de la barra donde el editor QGIS inserta sus herramientas
-  const [qgisDockSlot, setQgisDockSlot] = useState(null);
   const [selectedFeatureIds, setSelectedFeatureIds] = useState([]);
   const [editingFeatureId, setEditingFeatureId] = useState(null);
   const [showContextVertices, setShowContextVertices] = useState(false);
@@ -3325,12 +3321,7 @@ export default function Geoportal() {
   const capasParroquiales = capasAdicionales.filter(c => c.tipo_capa === 'limite_parroquial');
 
   return (
-    <div
-      className={`app-wrapper ${dockCollapsed ? 'dock-collapsed' : ''}`}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-    >
+    <div className="app-wrapper" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {isDragging && !showShapefileUploader && !showReportModal && (
         <div className="drag-overlay" style={{
           position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
@@ -3777,11 +3768,6 @@ export default function Geoportal() {
         {/* PREMIUM FLOATING TOOLBAR DOCK */}
         <MapDock
           can={can}
-          collapsed={dockCollapsed}
-          onToggleCollapsed={() => setDockCollapsed(c => { localStorage.setItem('geoportal_dock_collapsed', c ? '0' : '1'); return !c; })}
-          qgisSlotRef={setQgisDockSlot}
-          isDrawingToolsOpen={showDrawingTools}
-          onToggleDrawingTools={() => setShowDrawingTools(v => !v)}
           zoomMode={zoomMode}
           isNavegando={!isMeasuring && !isAddingPredio && !isDrawingPredio && !zoomMode}
           isAgregandoPredio={isAddingPredio || (isDrawingPredio && drawPolygonTarget !== 'free')}
@@ -4006,7 +3992,6 @@ export default function Geoportal() {
           <QgisLinderosEditor
             isEditing={isQgisEditing}
             hideFloatingBar={isDrawingPredio}
-            dockSlot={qgisDockSlot}
             onStartUnifiedPolygonDraw={() => startUnifiedPolygonDrawing('qgis')}
             onOpenServerLayersPicker={handleOpenQgisServerLayersPicker}
             onToggleEditing={() => requestSetQgisEditing(!isQgisEditing)}
@@ -4100,6 +4085,20 @@ export default function Geoportal() {
 
 
 
+
+        {/* Barra Flotante de Dibujo Libre */}
+        {/* Botón para abrir herramientas si están ocultas */}
+        {!showDrawingTools && (
+          <div style={{ position: 'absolute', top: '80px', left: '20px', zIndex: 1000 }}>
+            <button
+              className="tools-toggle-btn"
+              onClick={() => setShowDrawingTools(true)}
+              title="Mostrar Herramientas de Dibujo"
+            >
+              <Boxes size={20} color="var(--accent-color)" />
+            </button>
+          </div>
+        )}
 
         {/* Barra Flotante de Dibujo Libre (Diseño Moderno & Paleta Actual) */}
         {showDrawingTools && (
