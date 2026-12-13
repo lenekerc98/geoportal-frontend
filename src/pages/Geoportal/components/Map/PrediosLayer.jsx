@@ -12,6 +12,7 @@ import { ensurePredioPopup } from '../../utils/popupHtml';
 export default function PrediosLayer({
   data, layerKey, geoJsonRef, style, setSelectedPredioId, onContextMenu,
   qgisVertexToolActiveRef, qgisActiveToolRef, quickVertexEditRef, isMapActionActiveRef, mapRef, activePredioLayerRef,
+  qgisSelectFeatureRef,
 }) {
   return (
     <GeoJSON
@@ -39,6 +40,15 @@ export default function PrediosLayer({
                 try { layer.closePopup(); } catch (err) { }
               }
               quickVertexEditRef.current(feature);
+              return;
+            }
+            // Herramienta QGIS "Selección": seleccionar el predio (Shift suma) en lugar del popup
+            if (qgisActiveToolRef?.current === 'select' && qgisSelectFeatureRef?.current && !isMapActionActiveRef.current) {
+              L.DomEvent.stopPropagation(e);
+              if (layer.closePopup) {
+                try { layer.closePopup(); } catch { /* sin popup */ }
+              }
+              qgisSelectFeatureRef.current('predios', feature, !!e.originalEvent?.shiftKey);
               return;
             }
             if (isMapActionActiveRef.current) {
@@ -88,6 +98,7 @@ export default function PrediosLayer({
           if (layer.closePopup) {
             try { layer.closePopup(); } catch { /* sin popup abierto */ }
           }
+          qgisSelectFeatureRef?.current?.(null); // quitar el resaltado de selección
           quickVertexEditRef.current(feature);
         });
 

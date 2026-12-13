@@ -44,7 +44,7 @@ const coordToLatLng = (c) => {
 };
 
 // Selección múltiple vacía (índices por tipo de elemento)
-const SEL_VACIA = { texts: [], lines: [], polygons: [] };
+const SEL_VACIA = { texts: [], lines: [], polygons: [], ext: [] }; // ext: [{ layer, feature }] de capas de la BD
 
 // Partes de una línea como arrays de [lat, lng]
 const lineaPartesLatLng = (lf) => {
@@ -64,13 +64,40 @@ const poligonoAnillosLatLng = (pf) => {
   return [(g.coordinates[0] || []).map(coordToLatLng)];
 };
 
+// Geometría GeoJSON de la BD como puntos, líneas y anillos en [lat, lng]
+const geomPartesLatLng = (geom) => {
+  const out = { points: [], lines: [], rings: [] };
+  if (!geom?.coordinates) return out;
+  const c = geom.coordinates;
+  switch (geom.type) {
+    case 'Point': out.points.push(coordToLatLng(c)); break;
+    case 'MultiPoint': c.forEach(p => out.points.push(coordToLatLng(p))); break;
+    case 'LineString': out.lines.push(c.map(coordToLatLng)); break;
+    case 'MultiLineString': c.forEach(l => out.lines.push(l.map(coordToLatLng))); break;
+    case 'Polygon': if (c[0]) out.rings.push(c[0].map(coordToLatLng)); break;
+    case 'MultiPolygon': c.forEach(poly => { if (poly[0]) out.rings.push(poly[0].map(coordToLatLng)); }); break;
+    default: break;
+  }
+  return out;
+};
+
+const geomTocaRect = (b, geom) => {
+  const g = geomPartesLatLng(geom);
+  return g.points.some(p => p[0] >= b.s && p[0] <= b.n && p[1] >= b.w && p[1] <= b.e)
+    || (g.lines.length > 0 && lineaTocaRect(b, g.lines))
+    || (g.rings.length > 0 && poligonoTocaRect(b, g.rings));
+};
+
 // Resaltado de la selección múltiple (canvas, sin eventos) para no cargar el DOM
-const SelectionHighlight = memo(function SelectionHighlight({ textPts, lineParts }) {
+const SelectionHighlight = memo(function SelectionHighlight({ textPts, lineParts, extPts = [] }) {
   const renderer = useMemo(() => L.canvas({ padding: 0.3 }), []);
   return (
     <>
       {lineParts.map((pts, i) => (
         <Polyline key={`sel-l-${i}`} positions={pts} renderer={renderer} interactive={false} pathOptions={{ color: '#f59e0b', weight: 6, opacity: 0.8 }} />
+      ))}
+      {extPts.map((ll, i) => (
+        <CircleMarker key={`sel-p-${i}`} center={ll} radius={8} renderer={renderer} interactive={false} pathOptions={{ color: '#f59e0b', weight: 3, fillOpacity: 0 }} />
       ))}
       {textPts.map((ll, i) => (
         <CircleMarker key={`sel-t-${i}`} center={ll} radius={6} renderer={renderer} interactive={false} pathOptions={{ color: '#b45309', weight: 1.5, fillColor: '#fbbf24', fillOpacity: 0.85 }} />
@@ -426,7 +453,10 @@ export default function QgisLinderosEditor({
   snapExternalGeoJsons = [],
   activeEmpresaId = null,
   activeProyectoId = null,
-  onChangeLayerName = null
+  onChangeLayerName = null,
+  externalSelectable = [], // capas de la BD visibles: [{ key, singular, plural, features }]
+  selectFeatureRef = null, // el Geoportal llama selectFeatureRef.current(layer, feature, shift) al hacer clic
+  onEditExternalPredio = null
 }) {
   const map = useMap();
   const fileInputRef = useRef(null);
@@ -483,8 +513,10 @@ export default function QgisLinderosEditor({
     texts: new Set(multiSel.texts.filter(i => i < textoFeatures.length)),
     lines: new Set(multiSel.lines.filter(i => i < linderosLines.length)),
     polygons: new Set(multiSel.polygons.filter(i => i < prediosPolygons.length)),
+    ext: multiSel.ext,
   }), [multiSel, textoFeatures.length, linderosLines.length, prediosPolygons.length]);
-  const selCount = selSets.texts.size + selSets.lines.size + selSets.polygons.size;
+  const localSelCount = selSets.texts.size + selSets.lines.size + selSets.polygons.size;
+  const selCount = localSelCount + selSets.ext.length;
   const clearMultiSel = useCallback(() => setMultiSel(SEL_VACIA), []);
 
   const snapContextRef = useRef({ lines: linderosLines, polygons: prediosPolygons, externalGeoJsons: snapExternalGeoJsons });
@@ -1136,7 +1168,7 @@ export default function QgisLinderosEditor({
 
   const handleApplyBasePointMove = (deltaLat, deltaLng) => {
     if (!deltaLat && !deltaLng) return;
-    const sel = moveSelOnly && selCount > 0 ? selSets : null;
+    const sel = moveSelOnly && localSelCount > 0 ? selSets : null;
     pushHistory();
 
     const shiftCoord = (c) => {
@@ -1175,7 +1207,7 @@ export default function QgisLinderosEditor({
     setBaseOrigin(null);
     setMoveSelOnly(false);
     setActiveTool('select');
-    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: sel ? `${selCount} elemento(s) desplazado(s)` : 'Elementos desplazados', showConfirmButton: false, timer: 1800 });
+    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: sel ? `${localSelCount} elemento(s) desplazado(s)` : 'Elementos desplazados', showConfirmButton: false, timer: 1800 });
   };
 
   // Seleccionar con clic (Shift suma o quita de la selección)
@@ -1189,8 +1221,8 @@ export default function QgisLinderosEditor({
   };
 
   const handleDeleteSelection = () => {
-    if (selCount === 0) return;
-    const n = selCount;
+    if (localSelCount === 0) return; // los elementos de la BD no se borran desde aquí
+    const n = localSelCount;
     pushHistory();
     if (selSets.texts.size && onUpdateTexts) onUpdateTexts(textoFeatures.filter((_, i) => !selSets.texts.has(i)));
     if (selSets.lines.size && onUpdateLines) onUpdateLines(linderosLines.filter((_, i) => !selSets.lines.has(i)));
@@ -1205,10 +1237,30 @@ export default function QgisLinderosEditor({
     setActiveTool('base_point');
     setBaseOrigin(null);
     setSelectedElement(null);
-    Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: `Mover ${selCount} elemento(s): 1. clic en el punto base`, showConfirmButton: false, timer: 2200 });
+    Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: `Mover ${localSelCount} elemento(s): 1. clic en el punto base`, showConfirmButton: false, timer: 2200 });
   };
 
   selKeyRef.current = { count: selCount, clear: clearMultiSel, remove: handleDeleteSelection };
+
+  // Clic en un elemento de una capa de la BD (lo llama el Geoportal); Shift suma o quita
+  const seleccionarExterno = (layer, feature, additive) => {
+    if (!feature) { clearMultiSel(); return; } // sin elemento: limpiar (p. ej. al abrir la edición de vértices)
+    setSelectedElement(null);
+    setMultiSel(prev => {
+      if (!additive) return { ...SEL_VACIA, ext: [{ layer, feature }] };
+      const ya = prev.ext.some(x => x.feature === feature);
+      return { ...prev, ext: ya ? prev.ext.filter(x => x.feature !== feature) : [...prev.ext, { layer, feature }] };
+    });
+  };
+  if (selectFeatureRef) selectFeatureRef.current = isEditing && !hideFloatingBar ? seleccionarExterno : null;
+
+  const extResumen = (() => {
+    if (selSets.ext.length === 0) return [];
+    const counts = {};
+    selSets.ext.forEach(x => { counts[x.layer] = (counts[x.layer] || 0) + 1; });
+    return externalSelectable.filter(l => counts[l.key]).map(l => `${counts[l.key]} ${counts[l.key] === 1 ? l.singular : l.plural}`);
+  })();
+  const unicoPredioBd = selCount === 1 && selSets.ext[0]?.layer === 'predios' ? selSets.ext[0].feature : null;
 
   const handleSaveToIndexedDB = async () => {
     if (onSaveLayer) {
@@ -1340,14 +1392,21 @@ export default function QgisLinderosEditor({
     if (showLinderos) linderosLines.forEach((lf, i) => { if (lineaTocaRect(b, lineaPartesLatLng(lf))) lines.push(i); });
     const polygons = [];
     prediosPolygons.forEach((pf, i) => { if (!pf._style?.sinSimbologia && poligonoTocaRect(b, poligonoAnillosLatLng(pf))) polygons.push(i); });
+    const ext = [];
+    externalSelectable.forEach(l => {
+      for (const f of l.features || []) {
+        if (f?.geometry && geomTocaRect(b, f.geometry)) ext.push({ layer: l.key, feature: f });
+      }
+    });
     setSelectedElement(null);
     setMultiSel(prev => additive
       ? {
           texts: [...new Set([...prev.texts, ...texts])],
           lines: [...new Set([...prev.lines, ...lines])],
           polygons: [...new Set([...prev.polygons, ...polygons])],
+          ext: [...prev.ext, ...ext.filter(x => !prev.ext.some(y => y.feature === x.feature))],
         }
-      : { texts, lines, polygons });
+      : { texts, lines, polygons, ext });
   };
 
   // Con "Mover": arrastrar con el botón izquierdo dibuja el rectángulo en vez de desplazar el mapa.
@@ -1433,7 +1492,15 @@ export default function QgisLinderosEditor({
       if (lineParts.length >= 1500) break;
       poligonoAnillosLatLng(prediosPolygons[i]).forEach(r => { if (r.length > 2) lineParts.push([...r, r[0]]); });
     }
-    return { textPts, lineParts };
+    const extPts = [];
+    for (const x of selSets.ext) {
+      if (lineParts.length >= 3000 || extPts.length >= 3000) break;
+      const g = geomPartesLatLng(x.feature?.geometry);
+      extPts.push(...g.points);
+      lineParts.push(...g.lines);
+      g.rings.forEach(r => { if (r.length > 2) lineParts.push([...r, r[0]]); });
+    }
+    return { textPts, lineParts, extPts };
   }, [isEditing, selCount, selSets, textoFeatures, linderosLines, prediosPolygons]);
 
   const needsZoomForDrag = isEditing && allPreparedTexts.length > 60 && interactiveTexts.length === 0;
@@ -1482,8 +1549,8 @@ export default function QgisLinderosEditor({
             <button onClick={() => { setActiveTool('pan'); setDrawBuffer([]); setBaseOrigin(null); setMoveSelOnly(false); }} className={`qgis-bar-btn ${activeTool === 'pan' ? 'active' : ''}`} title="Desplazar el mapa arrastrando (también con el botón central del mouse)">
               <Hand size={13} /> <span className="qgis-btn-label">Desplazar</span>
             </button>
-            <button onClick={() => { setActiveTool('select'); setDrawBuffer([]); setBaseOrigin(null); setMoveSelOnly(false); }} className={`qgis-bar-btn ${activeTool === 'select' ? 'active' : ''}`} title="Seleccionar: clic en un elemento o arrastra un rectángulo para seleccionar varios (Shift suma). Doble clic edita los vértices de un polígono.">
-              <MousePointer2 size={13} /> <span className="qgis-btn-label">Mover</span>
+            <button onClick={() => { setActiveTool('select'); setDrawBuffer([]); setBaseOrigin(null); setMoveSelOnly(false); }} className={`qgis-bar-btn ${activeTool === 'select' ? 'active' : ''}`} title="Selección: clic en un elemento de cualquier capa visible o arrastra un rectángulo para seleccionar varios (Shift suma). Doble clic edita los vértices de un polígono.">
+              <MousePointer2 size={13} /> <span className="qgis-btn-label">Selección</span>
             </button>
             <button
               onClick={() => {
@@ -1643,7 +1710,7 @@ export default function QgisLinderosEditor({
           >
             {activeTool === 'base_point' && (
               <button onClick={() => { setActiveTool('select'); setBaseOrigin(null); setMoveSelOnly(false); }} className="qgis-bar-btn active" title="Cancelar mover con punto base">
-                <Move size={12} /> {moveSelOnly ? `Mover selección (${selCount}): ` : ''}{baseOrigin ? 'Clic en el destino...' : 'Clic en el punto base...'} <X size={11} />
+                <Move size={12} /> {moveSelOnly ? `Mover selección (${localSelCount}): ` : ''}{baseOrigin ? 'Clic en el destino...' : 'Clic en el punto base...'} <X size={11} />
               </button>
             )}
             {selCount > 0 && activeTool !== 'base_point' && (
@@ -1656,6 +1723,7 @@ export default function QgisLinderosEditor({
                     selSets.texts.size && `${selSets.texts.size} texto(s)`,
                     selSets.lines.size && `${selSets.lines.size} línea(s)`,
                     selSets.polygons.size && `${selSets.polygons.size} polígono(s)`,
+                    ...extResumen,
                   ].filter(Boolean).join(' · ')}
                 </span>
                 {selSets.texts.size > 0 && (
@@ -1663,12 +1731,19 @@ export default function QgisLinderosEditor({
                     <Palette size={12} /> Estilo
                   </button>
                 )}
-                <button onClick={handleStartMoveSelection} className="qgis-bar-btn" title="Mover la selección con punto base">
-                  <Move size={12} /> Mover
-                </button>
-                <button onClick={handleDeleteSelection} className="qgis-bar-btn" style={{ color: '#dc2626' }} title="Eliminar la selección (Supr)">
-                  <Trash2 size={12} /> Eliminar
-                </button>
+                {unicoPredioBd && onEditExternalPredio && (
+                  <button onClick={() => { const f = unicoPredioBd; clearMultiSel(); onEditExternalPredio(f); }} className="qgis-bar-btn" title="Editar los vértices de este predio (también con doble clic)">
+                    <MousePointerClick size={12} /> Editar vértices
+                  </button>
+                )}
+                {localSelCount > 0 && (<>
+                  <button onClick={handleStartMoveSelection} className="qgis-bar-btn" title="Mover con punto base los elementos locales seleccionados">
+                    <Move size={12} /> Mover
+                  </button>
+                  <button onClick={handleDeleteSelection} className="qgis-bar-btn" style={{ color: '#dc2626' }} title="Eliminar los elementos locales seleccionados (Supr)">
+                    <Trash2 size={12} /> Eliminar
+                  </button>
+                </>)}
                 <button onClick={clearMultiSel} className="qgis-bar-btn" title="Quitar la selección (Esc)">
                   <X size={12} /> Quitar
                 </button>
@@ -1777,7 +1852,7 @@ export default function QgisLinderosEditor({
       />
 
       {/* 5A-bis. RESALTADO DE LA SELECCIÓN MÚLTIPLE */}
-      {selHighlight && <SelectionHighlight textPts={selHighlight.textPts} lineParts={selHighlight.lineParts} />}
+      {selHighlight && <SelectionHighlight textPts={selHighlight.textPts} lineParts={selHighlight.lineParts} extPts={selHighlight.extPts} />}
 
       {/* 5B. NODOS EDITABLES SOLO PARA LA LÍNEA SELECCIONADA ACTUALMENTE */}
       {selectedLineData && showLinderos && (

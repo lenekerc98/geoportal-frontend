@@ -1768,12 +1768,18 @@ export default function Geoportal() {
 
     setIsEditingPredioVertices(false);
     setEditingVerticesPositions([]);
+    quickVertexEditActiveRef.current = false; // aplicado: sigue a la ficha para guardar
     setToastMsg({ type: 'success', title: 'Vértices actualizados', message: 'Las coordenadas han sido recalculadas con éxito.' });
   };
 
   const handleCancelVertexEditing = () => {
     setIsEditingPredioVertices(false);
     setEditingVerticesPositions([]);
+    // Si la edición se abrió desde el mapa (no desde la ficha), cancelar no debe abrir la ficha
+    if (quickVertexEditActiveRef.current) {
+      quickVertexEditActiveRef.current = false;
+      setEditingPredio(null);
+    }
   };
 
   // Atajo desde la barra QGIS ("Editar Vértices"): clic en un predio de la BD abre su ficha
@@ -1782,6 +1788,9 @@ export default function Geoportal() {
   const qgisVertexToolActiveRef = useRef(false);
   const qgisActiveToolRef = useRef(null); // herramienta activa del editor QGIS (null si no se está editando)
   const quickVertexEditRef = useRef(null);
+  const quickVertexEditActiveRef = useRef(false); // true mientras dura una edición abierta desde el mapa
+  // El editor QGIS registra aquí su función para seleccionar elementos de las capas de la BD con clic
+  const qgisSelectFeatureRef = useRef(null);
   const handleQuickEditPredioVertices = (feature) => {
     if (!can('editar_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite editar predios.' }); return; }
     if (isEditingPredioVertices) {
@@ -1824,6 +1833,7 @@ export default function Geoportal() {
     });
     editingVerticesUndoRef.current = [];
     editingVerticesRedoRef.current = [];
+    quickVertexEditActiveRef.current = true;
     handleStartEditVerticesOnMap(coordsText);
   };
   quickVertexEditRef.current = handleQuickEditPredioVertices;
@@ -3108,6 +3118,7 @@ export default function Geoportal() {
     if (isEditingPredioVertices) {
       setIsEditingPredioVertices(false);
       setEditingVerticesPositions([]);
+      quickVertexEditActiveRef.current = false;
       hadAction = true;
     }
     if (isAddingPredio) {
@@ -3319,6 +3330,23 @@ export default function Geoportal() {
   const capasGenericas = capasAdicionales.filter(c => !c.tipo_capa || c.tipo_capa === 'adicional' || c.tipo_capa === 'capa_adicional');
   const capasCantonales = capasAdicionales.filter(c => c.tipo_capa === 'limite_cantonal');
   const capasParroquiales = capasAdicionales.filter(c => c.tipo_capa === 'limite_parroquial');
+
+  // Capas de la BD visibles que la herramienta "Selección" del editor puede seleccionar
+  const qgisExternalSelectable = [
+    { key: 'predios', singular: 'predio', plural: 'predios', features: showPredios ? (filteredPrediosGeoJSON?.features || []) : [] },
+    { key: 'lineas', singular: 'lindero', plural: 'linderos', features: showLineas ? (lineasData?.features || []) : [] },
+    { key: 'vertices', singular: 'vértice', plural: 'vértices', features: showVertices ? (verticesData?.features || []) : [] },
+    { key: 'referencias', singular: 'punto de ref.', plural: 'puntos de ref.', features: showReferenciasSql ? (referenciasSqlData?.features || []) : [] },
+  ];
+
+  // Clic sobre un elemento de la BD con "Selección": seleccionarlo en vez de abrir su popup
+  const handleQgisSelectClick = (layerKey, feature, layer, e) => {
+    if (qgisActiveToolRef.current !== 'select' || !qgisSelectFeatureRef.current) return false;
+    L.DomEvent.stopPropagation(e);
+    if (layer?.closePopup) { try { layer.closePopup(); } catch { /* sin popup */ } }
+    qgisSelectFeatureRef.current(layerKey, feature, !!e.originalEvent?.shiftKey);
+    return true;
+  };
 
   return (
     <div className="app-wrapper" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
@@ -3992,6 +4020,9 @@ export default function Geoportal() {
           <QgisLinderosEditor
             isEditing={isQgisEditing}
             hideFloatingBar={isDrawingPredio}
+            externalSelectable={qgisExternalSelectable}
+            selectFeatureRef={qgisSelectFeatureRef}
+            onEditExternalPredio={(feature) => quickVertexEditRef.current?.(feature)}
             onStartUnifiedPolygonDraw={() => startUnifiedPolygonDrawing('qgis')}
             onOpenServerLayersPicker={handleOpenQgisServerLayersPicker}
             onToggleEditing={() => requestSetQgisEditing(!isQgisEditing)}
@@ -4756,6 +4787,7 @@ export default function Geoportal() {
             qgisVertexToolActiveRef={qgisVertexToolActiveRef}
             qgisActiveToolRef={qgisActiveToolRef}
             quickVertexEditRef={quickVertexEditRef}
+            qgisSelectFeatureRef={qgisSelectFeatureRef}
             isMapActionActiveRef={isMapActionActiveRef}
             mapRef={mapRef}
             activePredioLayerRef={activePredioLayerRef}
@@ -4800,6 +4832,9 @@ export default function Geoportal() {
             key={`lineas-${lineasData._key || 'init'}`}
             data={{ ...lineasData, features: (lineasData.features || []).filter(f => f && f.geometry) }}
             style={lineasStyle}
+            onEachFeature={(feature, layer) => {
+              layer.on('click', (e) => handleQgisSelectClick('lineas', feature, layer, e));
+            }}
           />
         )}
 
@@ -4822,6 +4857,7 @@ export default function Geoportal() {
               if (feature.properties) {
                 layer.bindPopup(buildVerticePopupHtml(feature.properties));
               }
+              layer.on('click', (e) => handleQgisSelectClick('vertices', feature, layer, e));
             }}
           />
         )}
@@ -4843,6 +4879,7 @@ export default function Geoportal() {
             }}
             onEachFeature={(feature, layer) => {
               layer.bindPopup(buildReferenciaSqlPopupHtml(feature.properties || {}), { autoPan: false });
+              layer.on('click', (e) => handleQgisSelectClick('referencias', feature, layer, e));
             }}
           />
         )}
