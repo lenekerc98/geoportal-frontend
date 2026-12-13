@@ -10,7 +10,7 @@ import shpwrite from '@mapbox/shp-write';
 
 import * as XLSX from 'xlsx';
 import { API_URL } from '../../services/api';
-import { getOfflinePredios, saveOfflinePredio, removeOfflinePredio, generateOfflineId, OFFLINE_META_FIELDS } from '../../services/offlineDB';
+import { getOfflinePredios } from '../../services/offlineDB';
 import { confirmDelete, showSuccess, showError } from '../../utils/swal';
 import { saveTemporalLayer, getTemporalLayers, deleteTemporalLayer } from '../../utils/indexedDB';
 import './Geoportal.css';
@@ -58,6 +58,7 @@ import PolygonDrawBar from './components/Toolbars/PolygonDrawBar';
 import VertexEditBar from './components/Toolbars/VertexEditBar';
 import useOfflineSync from './hooks/useOfflineSync';
 import useCapasAdicionales from './hooks/useCapasAdicionales';
+import usePredioEdicion from './hooks/usePredioEdicion';
 import GdalTaskTracker from './components/Map/GdalTaskTracker';
 import ReporteCodigoModal from './components/Modals/ReporteCodigoModal';
 import ConfirmarReporteModal from './components/Modals/ConfirmarReporteModal';
@@ -1276,313 +1277,6 @@ export default function Geoportal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEmpresa?.id, activeProyecto?.id]);
 
-  const handleStartFraccionamiento = () => {
-    if (!isSplittingPredio && !can('fraccionar_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite fraccionar predios.' }); return; }
-    if (isSplittingPredio) {
-      setIsSplittingPredio(false);
-      setSplitTargetPredio(null);
-      return;
-    }
-
-    let target = null;
-    if (selectedPredioId && prediosData?.features) {
-      target = prediosData.features.find(f => f.properties.id === selectedPredioId);
-    }
-
-    if (!target) {
-      Swal.fire({
-        icon: 'info',
-        title: 'Seleccione un Predio',
-        text: 'Haga clic sobre un predio en el mapa para seleccionarlo, o haga clic derecho sobre el predio y elija "Fraccionar / Desmembrar Lote".',
-        confirmButtonColor: '#3b82f6'
-      });
-      return;
-    }
-
-    setIsSplittingPredio(true);
-    setSplitTargetPredio(target);
-    setIsMeasuring(false);
-    setIsAddingPredio(false);
-    setIsDrawingPredio(false);
-    setZoomMode(null);
-  };
-
-  const handleConfirmSplit = async (payload) => {
-    try {
-      Swal.fire({
-        title: 'Aplicando Fraccionamiento...',
-        text: 'Registrando la desmembración catastral para el siguiente período fiscal.',
-        allowOutsideClick: false,
-        didOpen: () => Swal.showLoading()
-      });
-
-      const targetEmpresaId = payload.lote2.empresa_id || splitTargetPredio?.properties?.empresa_id || activeEmpresa?.id || null;
-      const targetProyectoId = payload.lote2.proyecto_id || splitTargetPredio?.properties?.proyecto_id || activeProyecto?.id || null;
-
-      const bodyPayload = {
-        matrizId: payload.matrizId,
-        lote1: {
-          ...payload.lote1,
-          empresa_id: targetEmpresaId,
-          proyecto_id: targetProyectoId
-        },
-        lote2: {
-          ...payload.lote2,
-          empresa_id: targetEmpresaId,
-          proyecto_id: targetProyectoId
-        }
-      };
-
-      const res = await fetch(`${API_URL}/api/gis/predios/fraccionar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-        body: JSON.stringify(bodyPayload)
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.detail || 'Error al procesar el fraccionamiento catastral.');
-      }
-
-      const resData = await res.json();
-
-      // Cerrar modal de fraccionamiento INMEDIATAMENTE para que no bloquee el SweetAlert
-      setShowSplitModal(false);
-      setSplitDataResult(null);
-      setSplitTargetPredio(null);
-
-      Swal.close();
-      await Swal.fire({
-        icon: 'success',
-        title: '¡Fraccionamiento Registrado con Éxito!',
-        html: `
-          <div style="text-align: left; font-size: 13px; line-height: 1.6;">
-            <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px; margin-bottom: 12px;">
-              <span style="font-weight: 700; color: #166534;">🗓️ Vigencia Catastral:</span>
-              <p style="margin: 4px 0 0 0; color: #15803d; font-size: 12px;">
-                El <b>predio general/matriz</b> continúa vigente durante el año fiscal en curso (${new Date().getFullYear()}). Los dos lotes fraccionados entrarán en vigencia oficial a partir del <b>${escapeHtml(resData.vigencia || 'próximo año fiscal')}</b>.
-              </p>
-            </div>
-            <ul style="padding-left: 18px; margin: 0;">
-              <li style="margin-bottom: 8px;">
-                <b>Lote 1 (Remanente):</b> ${escapeHtml(resData.lote1_cod || payload.lote1.cod_catastral)}<br/>
-                <span style="color: #2563eb; font-weight: 600;">Titular:</span> ${escapeHtml(resData.lote1_titular || splitTargetPredio?.properties?.nombre_posesionario || 'Mismo Titular')}<br/>
-                <span style="color: #64748b;">Área:</span> <b>${payload.lote1.area_m2.toFixed(1)} m²</b> (${payload.lote1.area_ha.toFixed(4)} ha)
-              </li>
-              <li>
-                <b>Lote 2 (Fracción):</b> ${escapeHtml(resData.lote2_cod || payload.lote2.cod_catastral)}<br/>
-                <span style="color: #059669; font-weight: 600;">Titular:</span> ${escapeHtml(resData.lote2_titular || payload.lote2.nombre || 'Nuevo Titular')}<br/>
-                <span style="color: #64748b;">Área:</span> <b>${payload.lote2.area_m2.toFixed(1)} m²</b> (${payload.lote2.area_ha.toFixed(4)} ha)
-              </li>
-            </ul>
-          </div>
-        `,
-        confirmButtonColor: '#059669',
-        confirmButtonText: 'Aceptar'
-      });
-
-      if (showPredios) fetchMapData();
-      return true;
-    } catch (err) {
-      Swal.close();
-      console.error(err);
-      Swal.fire({
-        icon: 'error',
-        title: 'Error al fraccionar',
-        text: err.message,
-        confirmButtonColor: '#ef4444'
-      });
-      return false;
-    }
-  };
-
-  const handleSavePredio = async (predioData) => {
-    const isUpdate = !!editingPredio;
-    const isOfflineEdit = isUpdate && editingPredio.isOffline;
-    // Un registro offline puede ser la edición pendiente de un predio que ya existe en el servidor
-    const offlineUpdateTargetId = isOfflineEdit && editingPredio._op === 'update' ? editingPredio._predio_id : null;
-    const serverUpdateId = (isUpdate && !isOfflineEdit) ? editingPredio.id : offlineUpdateTargetId;
-    const url = serverUpdateId ? `${API_URL}/api/gis/predios/${serverUpdateId}` : `${API_URL}/api/gis/predios`;
-    const method = serverUpdateId ? 'PUT' : 'POST';
-
-    // Clave de idempotencia (offline_id): se genera ANTES del primer intento para que, si la petición
-    // llegó al servidor pero la respuesta se perdió (timeout), la re-sincronización no duplique el predio.
-    const offlineId = isOfflineEdit ? editingPredio.offline_id : generateOfflineId();
-    const offlineMeta = isOfflineEdit
-      ? {}
-      : {
-        op: isUpdate ? 'update' : 'create',
-        predioId: isUpdate ? editingPredio.id : null,
-        user: currentUser?.sub || null,
-        empresaId: activeEmpresa?.id ?? null
-      };
-    const saveLocally = () => {
-      const localData = { ...predioData, offline_id: offlineId };
-      delete localData.isOffline;
-      return saveOfflinePredio(localData, offlineMeta);
-    };
-
-    // 1. Si el dispositivo ya detectó que está offline, guardar directo en la memoria del teléfono
-    if (!navigator.onLine) {
-      try {
-        await saveLocally();
-        await refreshOfflineCount();
-        setToastMsg({
-          type: 'warning',
-          title: 'Guardado Offline en Teléfono',
-          message: 'Sin internet. El predio se guardó localmente en tu teléfono y se subirá automáticamente al recuperar señal.'
-        });
-        setIsAddingPredio(false);
-        setEditingPredio(null);
-        if (showPredios) fetchMapData();
-        return;
-      } catch (dbErr) {
-        showError('No se pudo guardar localmente en el teléfono: ' + dbErr.message);
-        return;
-      }
-    }
-
-    // 2. Si hay conexión pero la cobertura es mala, aplicar timeout de 6s para no congelar la pantalla en campo
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
-
-    try {
-      const requestBody = { ...predioData };
-      delete requestBody.isOffline;
-      delete requestBody.offline_id;
-      delete requestBody.timestamp;
-      OFFLINE_META_FIELDS.forEach(k => delete requestBody[k]);
-      if (isOfflineEdit && String(requestBody.id) === String(editingPredio.offline_id)) delete requestBody.id;
-      if (method === 'POST') requestBody.offline_id = offlineId;
-
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        if (isOfflineEdit) {
-          await removeOfflinePredio(editingPredio.offline_id);
-          await refreshOfflineCount();
-        }
-        showSuccess('Predio guardado y sincronizado con éxito');
-        setIsAddingPredio(false);
-        setEditingPredio(null);
-
-        // Actualización optimista inmediata en memoria de prediosData
-        setPrediosData(prev => {
-          if (!prev || !Array.isArray(prev.features)) return prev;
-          const editId = editingPredio?.id || predioData.id;
-          const updatedFeatures = prev.features.map(feat => {
-            const fid = feat.properties?.id ?? feat.id;
-            if (String(fid) === String(editId)) {
-              return {
-                ...feat,
-                properties: {
-                  ...feat.properties,
-                  ...predioData,
-                  sector: predioData.sector || '',
-                  parroquia: predioData.parroquia || feat.properties?.parroquia || '',
-                  cod_catastral: predioData.cod_catastral || feat.properties?.cod_catastral,
-                  nombre_posesionario: predioData.nombre_posesionario || feat.properties?.nombre_posesionario || '',
-                  cedula: predioData.cedula || predioData.cedula_temporal || feat.properties?.cedula || '',
-                  posesionario_id: predioData.posesionario_id ?? feat.properties?.posesionario_id
-                }
-              };
-            }
-            return feat;
-          });
-          return { ...prev, features: updatedFeatures, _key: Date.now() };
-        });
-
-        if (showPredios) fetchMapData();
-      } else if (res.status === 409) {
-        // El servidor ya registró este offline_id (reintento idempotente): no duplicar
-        if (isOfflineEdit) {
-          await removeOfflinePredio(editingPredio.offline_id);
-          await refreshOfflineCount();
-        }
-        showSuccess('El predio ya estaba registrado en el servidor');
-        setIsAddingPredio(false);
-        setEditingPredio(null);
-        if (showPredios) fetchMapData();
-      } else {
-        // Si el servidor falla (500, 502, 503, 504 Gateway Timeout por señal celular deficiente), respaldar en local
-        if (res.status >= 500 || res.status === 408) {
-          await saveLocally();
-          await refreshOfflineCount();
-          setToastMsg({
-            type: 'warning',
-            title: 'Guardado Offline (Mala Cobertura)',
-            message: `El servidor no respondió a tiempo (Código ${res.status}). El predio quedó guardado en tu teléfono.`
-          });
-          setIsAddingPredio(false);
-          setEditingPredio(null);
-          if (showPredios) fetchMapData();
-        } else {
-          const errorData = await res.json().catch(() => ({}));
-          showError('Error al guardar predio: ' + (errorData.detail || JSON.stringify(errorData)));
-        }
-      }
-    } catch (err) {
-      clearTimeout(timeoutId);
-      console.warn("Fallo o timeout de red al guardar:", err);
-      // Timeout o corte de red -> Guardar en el teléfono
-      if (err.name === 'AbortError' || err.message.includes('Failed to fetch') || err.name === 'TypeError' || !navigator.onLine) {
-        try {
-          await saveLocally();
-          await refreshOfflineCount();
-          setToastMsg({
-            type: 'warning',
-            title: 'Guardado Offline en Teléfono',
-            message: 'Señal móvil inestable. El predio se guardó de forma segura en tu teléfono y se subirá cuando vuelva el internet.'
-          });
-          setIsAddingPredio(false);
-          setEditingPredio(null);
-          if (showPredios) fetchMapData();
-        } catch (dbErr) {
-          showError('No se pudo guardar localmente: ' + dbErr.message);
-        }
-      } else {
-        showError('Error al guardar predio: ' + err.message);
-      }
-    }
-  };
-
-  const handleDeletePredio = async (id, isOffline = false) => {
-    if (!isOffline && !can('baja_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite eliminar o dar de baja predios.' }); return; }
-    const isConfirmed = await confirmDelete(`¿Estás seguro de eliminar el predio?`);
-    if (!isConfirmed) return;
-
-    if (isOffline) {
-      await removeOfflinePredio(id);
-      await refreshOfflineCount();
-      setToastMsg({ type: 'success', title: 'Éxito', message: 'Predio offline eliminado' });
-      if (showPredios) fetchMapData();
-      return;
-    }
-
-    try {
-      const res = await fetch(`${API_URL}/api/gis/predios/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${authToken}` }
-      });
-      if (res.ok) {
-        setToastMsg({ type: 'success', title: 'Éxito', message: 'Predio eliminado' });
-        setPrediosData(null);
-        if (showPredios) fetchMapData();
-      } else {
-        const err = await res.json();
-        setToastMsg({ type: 'error', title: 'Error', message: err.detail });
-      }
-    } catch (e) {
-      setToastMsg({ type: 'error', title: 'Error', message: e.message });
-    }
-  };
-
   // Visibilidad de Ortofotos Individuales { "archivo.tif": true/false }
   const [individualOrthophotos, setIndividualOrthophotos] = useState({});
 
@@ -1615,6 +1309,17 @@ export default function Geoportal() {
   const [toastMsg, setToastMsg] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isS3ModalOpen, setIsS3ModalOpen] = useState(false);
+
+  // Guardar, fraccionar y dar de baja predios (con respaldo offline)
+  const { handleStartFraccionamiento, handleConfirmSplit, handleSavePredio, handleDeletePredio } = usePredioEdicion({
+    authToken, currentUser, activeEmpresa, activeProyecto, can,
+    editingPredio, setEditingPredio, setIsAddingPredio,
+    isSplittingPredio, setIsSplittingPredio, splitTargetPredio, setSplitTargetPredio,
+    setShowSplitModal, setSplitDataResult,
+    prediosData, setPrediosData, selectedPredioId, showPredios, fetchMapData,
+    setIsMeasuring, setIsDrawingPredio, setZoomMode,
+    refreshOfflineCount, setToastMsg,
+  });
 
 
 
