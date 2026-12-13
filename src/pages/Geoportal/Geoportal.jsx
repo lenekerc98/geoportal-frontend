@@ -67,6 +67,7 @@ import { exportFeatureToShapefile, exportFeatureToCAD } from './services/exportD
 import OfflineStatusBadge from './components/Map/OfflineStatusBadge';
 import CapaAdicionalLayer from './components/Map/CapaAdicionalLayer';
 import CapaTemporalLayer from './components/Map/CapaTemporalLayer';
+import PrediosLayer from './components/Map/PrediosLayer';
 import { usePermisos } from '../../utils/permisos';
 
 export default function Geoportal() {
@@ -4750,91 +4751,18 @@ export default function Geoportal() {
 
         {/* VECTOR: Predios */}
         {showPredios && filteredPrediosGeoJSON && filteredPrediosGeoJSON.features && (
-          <GeoJSON
-            ref={prediosGeoJsonRef}
-            key={`predios-${prediosData._key || 'init'}-${showPredios}-${hiddenFeatureIds.length}-${searchResults ? searchResults.length : 'all'}-${selectedYear}-${disabledSectorsHash}-${colorBySector}`}
+          <PrediosLayer
+            layerKey={`predios-${prediosData._key || 'init'}-${showPredios}-${hiddenFeatureIds.length}-${searchResults ? searchResults.length : 'all'}-${selectedYear}-${disabledSectorsHash}-${colorBySector}`}
+            geoJsonRef={prediosGeoJsonRef}
             data={filteredPrediosGeoJSON}
             style={getPredioStyle}
-            onEachFeature={(feature, layer) => {
-              if (feature.properties) {
-                const { isOffline } = feature.properties;
-                const defaultColor = isOffline ? '#f59e0b' : '#3b82f6';
-                layer._originalColor = defaultColor;
-                try {
-                  Object.defineProperty(feature, '_layer', { value: layer, writable: true, configurable: true });
-                } catch (e) {
-                  feature._layer = layer;
-                }
-
-                // Popup bajo demanda (lazy binding): evita 4,524 instancias DOM al montar
-                layer.on('click', (e) => {
-                  // Herramienta QGIS "Editar Vértices": abrir edición de vértices del predio en lugar del popup
-                  if (qgisVertexToolActiveRef.current && quickVertexEditRef.current && !feature.properties.isOffline) {
-                    L.DomEvent.stopPropagation(e);
-                    if (layer.closePopup) {
-                      try { layer.closePopup(); } catch (err) { }
-                    }
-                    quickVertexEditRef.current(feature);
-                    return;
-                  }
-                  if (isMapActionActiveRef.current) {
-                    if (e.originalEvent && e.originalEvent.stopPropagation) {
-                      e.originalEvent.stopPropagation();
-                    }
-                    if (layer.closePopup) {
-                      try { layer.closePopup(); } catch (err) { }
-                    }
-                    if (mapRef.current) {
-                      try { mapRef.current.closePopup(); } catch (err) { }
-                      mapRef.current.fire('click', {
-                        latlng: e.latlng,
-                        layerPoint: e.layerPoint,
-                        containerPoint: e.containerPoint,
-                        originalEvent: e.originalEvent
-                      });
-                    }
-                    return;
-                  }
-                  ensurePredioPopup(layer, feature);
-                  if (layer.openPopup) layer.openPopup();
-                  setSelectedPredioId(prev => {
-                    if (prev === feature.properties.id) {
-                      layer.setStyle({ color: defaultColor, weight: isOffline ? 3 : 2, fillColor: defaultColor, fillOpacity: isOffline ? 0.3 : 0.15 });
-                      if (activePredioLayerRef.current === layer) activePredioLayerRef.current = null;
-                      return null;
-                    } else {
-                      if (activePredioLayerRef.current) {
-                        const prevDef = activePredioLayerRef.current._originalColor || '#3b82f6';
-                        activePredioLayerRef.current.setStyle({ color: prevDef, weight: 2, fillColor: prevDef, fillOpacity: 0.15 });
-                      }
-                      layer.setStyle({ color: '#00ffff', weight: 4, fillColor: '#00ffff', fillOpacity: 0.4 });
-                      activePredioLayerRef.current = layer;
-                      return feature.properties.id;
-                    }
-                  });
-                });
-
-                layer.on('contextmenu', (e) => {
-                  if (isMapActionActiveRef.current) {
-                    if (mapRef.current) {
-                      mapRef.current.fire('contextmenu', e);
-                    }
-                    return;
-                  }
-                  if (e.originalEvent) {
-                    e.originalEvent._featureHandled = true;
-                    if (e.originalEvent.stopPropagation) e.originalEvent.stopPropagation();
-                  }
-                  e.originalEvent?.preventDefault();
-                  setFeatureContextMenu({
-                    feature,
-                    layer,
-                    mouseX: e.originalEvent?.clientX || 400,
-                    mouseY: e.originalEvent?.clientY || 300
-                  });
-                });
-              }
-            }}
+            setSelectedPredioId={setSelectedPredioId}
+            onContextMenu={setFeatureContextMenu}
+            qgisVertexToolActiveRef={qgisVertexToolActiveRef}
+            quickVertexEditRef={quickVertexEditRef}
+            isMapActionActiveRef={isMapActionActiveRef}
+            mapRef={mapRef}
+            activePredioLayerRef={activePredioLayerRef}
           />
         )}
 
