@@ -4,7 +4,7 @@ import Swal from 'sweetalert2';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, GeoJSON, ScaleControl, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
 import L from 'leaflet';
-import { Plus, Layers, X, MousePointer2, Loader2, AlertCircle, CheckCircle2, Hexagon, Minus, MapPin, Boxes, Check, RotateCw } from 'lucide-react';
+import { Layers, X, MousePointer2, AlertCircle, CheckCircle2, MapPin, Boxes, Check, RotateCw } from 'lucide-react';
 import proj4 from 'proj4';
 import shpwrite from '@mapbox/shp-write';
 
@@ -53,7 +53,13 @@ import { FeatureEditor, PredioVertexEditor } from './components/Map/FeatureEdito
 import SidebarContextMenu from './components/Sidebar/SidebarContextMenu';
 import GeoportalSidebar from './components/Sidebar/GeoportalSidebar';
 import MapDock from './components/Toolbars/MapDock';
+import DrawingToolsPanel from './components/Toolbars/DrawingToolsPanel';
 import useOfflineSync from './hooks/useOfflineSync';
+import GdalTaskTracker from './components/Map/GdalTaskTracker';
+import ReporteCodigoModal from './components/Modals/ReporteCodigoModal';
+import ConfirmarReporteModal from './components/Modals/ConfirmarReporteModal';
+import { computeFreeFeatureStats } from './utils/dibujoGeometria';
+import { exportFeatureToShapefile, exportFeatureToCAD } from './services/exportDibujo';
 import OfflineStatusBadge from './components/Map/OfflineStatusBadge';
 import { usePermisos } from '../../utils/permisos';
 
@@ -72,7 +78,6 @@ export default function Geoportal() {
   const [theme, setTheme] = useState(document.documentElement.getAttribute('data-theme') || 'light');
   const [showShapefileUploader, setShowShapefileUploader] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
-  const [reportCodigo, setReportCodigo] = useState('');
 
   // Current user info might be stored in localStorage or available via context/props
   // Attempting to decode JWT token to get user info if not passed down:
@@ -509,152 +514,6 @@ export default function Geoportal() {
 
   const [selectionContextMenu, setSelectionContextMenu] = useState(null);
 
-  const getFeatureUTMCoords = (feature) => {
-    proj4.defs("EPSG:32717", "+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs");
-    let rawCoords = [];
-    if (feature.positions && feature.positions.length > 0) {
-      rawCoords = feature.positions.map(p => {
-        const lat = Array.isArray(p) ? p[0] : (p.lat !== undefined ? p.lat : p[0]);
-        const lng = Array.isArray(p) ? p[1] : (p.lng !== undefined ? p.lng : p[1]);
-        return { lat, lng };
-      });
-    } else if (feature.geometry && feature.geometry.coordinates) {
-      const ring = feature.geometry.type === 'Polygon' ? feature.geometry.coordinates[0] : feature.geometry.coordinates;
-      rawCoords = ring.map(pt => ({ lng: pt[0], lat: pt[1] }));
-    }
-    return rawCoords.map(pt => {
-      const utm = proj4('EPSG:4326', 'EPSG:32717', [pt.lng, pt.lat]);
-      return [utm[0], utm[1]];
-    });
-  };
-
-  // Cálculo geométrico inteligente en UTM 17S (Punto, Línea/Polilínea, Polígono con regla 0.500 ha)
-  const computeFreeFeatureStats = useCallback((feature) => {
-    if (!feature) return null;
-    const utmCoords = getFeatureUTMCoords(feature);
-    if (!utmCoords || utmCoords.length === 0) return null;
-
-    const toLatLng = (utmPt) => {
-      const wgs = proj4('EPSG:32717', 'EPSG:4326', [utmPt[0], utmPt[1]]);
-      return [wgs[1], wgs[0]];
-    };
-
-    const type = feature.type || 'Polygon';
-
-    if (type === 'Point') {
-      const [x, y] = utmCoords[0];
-      return {
-        type: 'Point',
-        label: 'Punto Dibujado',
-        x,
-        y,
-        utmCoords,
-        copyText: `Este (X): ${x.toFixed(2)}, Norte (Y): ${y.toFixed(2)}`
-      };
-    }
-
-    if (type === 'Line' || type === 'Polyline') {
-      const segLengths = [];
-      let totalLengthM = 0;
-      for (let i = 1; i < utmCoords.length; i++) {
-        const len = Math.hypot(utmCoords[i][0] - utmCoords[i - 1][0], utmCoords[i][1] - utmCoords[i - 1][1]);
-        segLengths.push(len);
-        totalLengthM += len;
-      }
-
-      const startPt = utmCoords[0];
-      const endPt = utmCoords[utmCoords.length - 1];
-      let midPt = [(startPt[0] + endPt[0]) / 2, (startPt[1] + endPt[1]) / 2];
-
-      if (totalLengthM > 0 && segLengths.length > 0) {
-        const halfDist = totalLengthM / 2;
-        let acc = 0;
-        for (let i = 0; i < segLengths.length; i++) {
-          const segLen = segLengths[i];
-          if (acc + segLen >= halfDist) {
-            const ratio = segLen > 0 ? (halfDist - acc) / segLen : 0.5;
-            midPt = [
-              utmCoords[i][0] + (utmCoords[i + 1][0] - utmCoords[i][0]) * ratio,
-              utmCoords[i][1] + (utmCoords[i + 1][1] - utmCoords[i][1]) * ratio
-            ];
-            break;
-          }
-          acc += segLen;
-        }
-      }
-
-      return {
-        type,
-        label: type === 'Line' ? 'Línea Simple' : `Polilínea (${utmCoords.length} vértices)`,
-        totalLengthM,
-        startPt,
-        midPt,
-        endPt,
-        startLatLng: toLatLng(startPt),
-        midLatLng: toLatLng(midPt),
-        endLatLng: toLatLng(endPt),
-        utmCoords,
-        copyText:
-          `Longitud: ${totalLengthM.toFixed(2)} m\n` +
-          `Punto Inicial: X=${startPt[0].toFixed(2)}, Y=${startPt[1].toFixed(2)}\n` +
-          `Punto Medio:   X=${midPt[0].toFixed(2)}, Y=${midPt[1].toFixed(2)}\n` +
-          `Punto Final:   X=${endPt[0].toFixed(2)}, Y=${endPt[1].toFixed(2)}`
-      };
-    }
-
-    // Polígono
-    const n = utmCoords.length;
-    let signedArea2 = 0;
-    let perimeterM = 0;
-    let cxAcc = 0;
-    let cyAcc = 0;
-
-    for (let i = 0; i < n; i++) {
-      const [x0, y0] = utmCoords[i];
-      const [x1, y1] = utmCoords[(i + 1) % n];
-      const cross = x0 * y1 - x1 * y0;
-      signedArea2 += cross;
-      cxAcc += (x0 + x1) * cross;
-      cyAcc += (y0 + y1) * cross;
-      perimeterM += Math.hypot(x1 - x0, y1 - y0);
-    }
-
-    const signedArea = signedArea2 / 2;
-    const areaM2 = Math.abs(signedArea);
-    const areaHa = areaM2 / 10000;
-    let centroidPt;
-    if (Math.abs(signedArea) > 1e-6) {
-      centroidPt = [cxAcc / (6 * signedArea), cyAcc / (6 * signedArea)];
-    } else {
-      const sum = utmCoords.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1]], [0, 0]);
-      centroidPt = [sum[0] / n, sum[1] / n];
-    }
-
-    // Regla solicitada: > 0.500 ha -> mostrar en hectáreas; <= 0.500 ha -> mostrar en metros cuadrados
-    const isOverHalfHa = areaHa > 0.5;
-    const formattedM2 = `${areaM2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
-    const formattedHa = `${areaHa.toFixed(4)} ha`;
-
-    return {
-      type: 'Polygon',
-      label: `Polígono (${n} vértices)`,
-      areaM2,
-      areaHa,
-      isOverHalfHa,
-      primaryAreaText: isOverHalfHa ? formattedHa : formattedM2,
-      secondaryAreaText: isOverHalfHa ? `${formattedM2} (> 0.500 ha)` : `${formattedHa} (≤ 0.500 ha)`,
-      perimeterM,
-      centroidPt,
-      centroidLatLng: toLatLng(centroidPt),
-      utmCoords,
-      copyText:
-        `Área: ${isOverHalfHa ? formattedHa : formattedM2} (${isOverHalfHa ? formattedM2 : formattedHa})\n` +
-        `Perímetro: ${perimeterM.toFixed(2)} m\n` +
-        `Punto Medio (Centroide): X=${centroidPt[0].toFixed(2)}, Y=${centroidPt[1].toFixed(2)}\n` +
-        utmCoords.map((pt, idx) => `P${String(idx + 1).padStart(2, '0')}: ${pt[0].toFixed(2)} ${pt[1].toFixed(2)}`).join('\n')
-    };
-  }, []);
-
   const openSmartFeatureContextMenu = (clientX, clientY, latlng, feature) => {
     const menuWidth = 315;
     const menuHeight = 410;
@@ -668,120 +527,6 @@ export default function Geoportal() {
       latlng,
       featureId: feature.id
     });
-  };
-
-  const exportFeatureToShapefile = (feature) => {
-    try {
-      const utmCoords = getFeatureUTMCoords(feature);
-      if (utmCoords.length === 0) {
-        Swal.fire('Error', 'No hay coordenadas válidas para exportar.', 'error');
-        return;
-      }
-
-      const typeName = feature.type || 'Polygon';
-      let geojsonGeometry = null;
-
-      if (typeName === 'Point') {
-        geojsonGeometry = { type: 'Point', coordinates: utmCoords[0] };
-      } else if (typeName === 'Line' || typeName === 'Polyline') {
-        geojsonGeometry = { type: 'LineString', coordinates: utmCoords };
-      } else {
-        const closed = [...utmCoords];
-        if (closed[0][0] !== closed[closed.length - 1][0] || closed[0][1] !== closed[closed.length - 1][1]) {
-          closed.push([...closed[0]]);
-        }
-        geojsonGeometry = { type: 'Polygon', coordinates: [closed] };
-      }
-
-      const singleGeoJSON = {
-        type: 'FeatureCollection',
-        features: [{
-          type: 'Feature',
-          properties: { id: feature.id, tipo: typeName },
-          geometry: geojsonGeometry
-        }]
-      };
-
-      const prj32717 = 'PROJCS["WGS_1984_UTM_Zone_17S",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",10000000.0],PARAMETER["Central_Meridian",-81.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]';
-      const cleanName = `dibujo_${typeName.toLowerCase()}_${Date.now()}`;
-      const options = {
-        outputType: 'blob',
-        compression: 'STORE',
-        prj: prj32717,
-        types: {
-          point: `${cleanName}_pto`,
-          multipoint: `${cleanName}_pto`,
-          line: `${cleanName}_lin`,
-          multiline: `${cleanName}_lin`,
-          linestring: `${cleanName}_lin`,
-          multilinestring: `${cleanName}_lin`,
-          polygon: `${cleanName}_pol`,
-          multipolygon: `${cleanName}_pol`
-        }
-      };
-
-      Promise.resolve(shpwrite.zip(singleGeoJSON, options)).then(content => {
-        if (content && typeof content.generateAsync === 'function') return content.generateAsync({ type: 'blob', compression: 'STORE' });
-        if (content && typeof content.generate === 'function') return content.generate({ type: 'blob', compression: 'STORE' });
-        return content;
-      }).then(blob => {
-        const finalBlob = blob instanceof Blob ? blob : new Blob([blob], { type: 'application/zip' });
-        const url = URL.createObjectURL(finalBlob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${cleanName}.zip`;
-        a.click();
-        URL.revokeObjectURL(url);
-        setToastMsg({ type: 'success', title: 'Exportado', message: 'Shapefile (.zip) descargado en EPSG:32717.' });
-      }).catch(err => {
-        console.error("SHP Export Error:", err);
-        Swal.fire({ title: 'Error', text: 'Error al exportar Shapefile: ' + err.message, icon: 'error' });
-      });
-    } catch (err) {
-      Swal.fire({ title: 'Error', text: 'Error al generar Shapefile: ' + err.message, icon: 'error' });
-    }
-  };
-
-  const exportFeatureToCAD = (feature) => {
-    try {
-      const utmCoords = getFeatureUTMCoords(feature);
-      if (utmCoords.length === 0) {
-        Swal.fire('Error', 'No hay coordenadas válidas para exportar.', 'error');
-        return;
-      }
-
-      const typeName = feature.type || 'Polygon';
-      let dxf = "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
-
-      if (typeName === 'Point') {
-        const [x, y] = utmCoords[0];
-        dxf += `0\nPOINT\n8\nCATASTRO_DIBUJO\n10\n${x.toFixed(4)}\n20\n${y.toFixed(4)}\n30\n0.0\n`;
-      } else if (typeName === 'Line' && utmCoords.length === 2) {
-        const [x1, y1] = utmCoords[0];
-        const [x2, y2] = utmCoords[1];
-        dxf += `0\nLINE\n8\nCATASTRO_DIBUJO\n10\n${x1.toFixed(4)}\n20\n${y1.toFixed(4)}\n30\n0.0\n11\n${x2.toFixed(4)}\n21\n${y2.toFixed(4)}\n31\n0.0\n`;
-      } else {
-        const isClosed = typeName === 'Polygon' ? 1 : 0;
-        dxf += `0\nLWPOLYLINE\n8\nCATASTRO_DIBUJO\n90\n${utmCoords.length}\n70\n${isClosed}\n`;
-        utmCoords.forEach(([x, y]) => {
-          dxf += `10\n${x.toFixed(4)}\n20\n${y.toFixed(4)}\n`;
-        });
-      }
-
-      dxf += "0\nENDSEC\n0\nEOF\n";
-
-      const blob = new Blob([dxf], { type: 'application/dxf' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const filename = `dibujo_${typeName.toLowerCase()}_${Date.now()}.dxf`;
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      setToastMsg({ type: 'success', title: 'Exportado', message: 'Archivo CAD (.dxf) descargado en UTM 17S.' });
-    } catch (err) {
-      Swal.fire({ title: 'Error', text: 'Error al generar CAD: ' + err.message, icon: 'error' });
-    }
   };
 
   const handleFeatureInteraction = {
@@ -5112,214 +4857,64 @@ export default function Geoportal() {
 
         {/* Barra Flotante de Dibujo Libre (Diseño Moderno & Paleta Actual) */}
         {showDrawingTools && (
-          <div className="floating-tools-panel">
-            <div className="tools-header">
-              <h4 className="tools-header-title">
-                <Boxes size={18} className="tools-header-icon" /> Herramientas
-              </h4>
-              <button
-                onClick={() => setShowDrawingTools(false)}
-                className="tools-close-btn"
-                title="Ocultar herramientas"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="tools-divider" />
-
-            <div className="tools-btn-list">
-              <button
-                onClick={() => setDrawingMode(drawingMode === 'Select' ? null : 'Select')}
-                className={`tool-action-btn ${drawingMode === 'Select' ? 'active' : ''}`}
-              >
-                <MousePointer2 size={16} /> <span>Seleccionar</span>
-              </button>
-
-              <button
-                onClick={() => setDrawingMode(drawingMode === 'Point' ? null : 'Point')}
-                className={`tool-action-btn ${drawingMode === 'Point' ? 'active' : ''}`}
-              >
-                {drawingMode === 'Point' ? <Plus size={16} /> : <MapPin size={16} />} <span>Punto</span>
-              </button>
-
-              <button
-                onClick={() => setDrawingMode(drawingMode === 'Line' ? null : 'Line')}
-                className={`tool-action-btn ${drawingMode === 'Line' ? 'active' : ''}`}
-              >
-                <Minus size={16} /> <span>Línea</span>
-              </button>
-
-              <button
-                onClick={() => setDrawingMode(drawingMode === 'Polyline' ? null : 'Polyline')}
-                className={`tool-action-btn ${drawingMode === 'Polyline' ? 'active' : ''}`}
-              >
-                <Layers size={16} /> <span>Polilínea</span>
-              </button>
-
-              {/* Polígono unificado con la barra superior de vértices P01, P02... */}
-              <button
-                onClick={() => {
-                  if (isDrawingPredio && drawPolygonTarget === 'free') {
-                    setIsDrawingPredio(false);
-                    setDrawPoints([]);
-                    setMousePos(null);
-                  } else {
-                    startUnifiedPolygonDrawing('free');
-                  }
-                }}
-                className={`tool-action-btn ${(isDrawingPredio && drawPolygonTarget === 'free') || drawingMode === 'Polygon' ? 'active' : ''}`}
-                title="Construir polígono con barra superior unificada (P01, P02..., GPS y Ctrl+Z)"
-              >
-                <Hexagon size={16} /> <span>Polígono</span>
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', gap: '6px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--card-border)' }}>
-              <button
-                type="button"
-                disabled={freeDrawUndoRef.current.length === 0 && currentFreeDrawing.length === 0}
-                onClick={() => {
-                  if (currentFreeDrawing.length > 0) {
-                    const removedPt = currentFreeDrawing[currentFreeDrawing.length - 1];
-                    currentFreeDrawRedoRef.current = [...currentFreeDrawRedoRef.current, removedPt];
-                    setCurrentFreeDrawing(prev => prev.slice(0, -1));
-                  } else if (freeDrawUndoRef.current.length > 0) {
-                    const prevSnapshot = freeDrawUndoRef.current[freeDrawUndoRef.current.length - 1];
-                    freeDrawUndoRef.current = freeDrawUndoRef.current.slice(0, -1);
-                    freeDrawRedoRef.current = [...freeDrawRedoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
-                    setFreeDrawings(prevSnapshot);
-                    setSelectionContextMenu(null);
-                    setHistoryTick(t => t + 1);
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  fontSize: '11.5px',
-                  fontWeight: 600,
-                  borderRadius: '8px',
-                  border: '1px solid var(--card-border)',
-                  background: 'var(--bg-main)',
-                  color: 'var(--text-main)',
-                  cursor: (freeDrawUndoRef.current.length > 0 || currentFreeDrawing.length > 0) ? 'pointer' : 'not-allowed',
-                  opacity: (freeDrawUndoRef.current.length > 0 || currentFreeDrawing.length > 0) ? 1 : 0.45,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '4px'
-                }}
-                title="Deshacer dibujo (Ctrl+Z)"
-              >
-                <RotateCw size={12} style={{ transform: 'scaleX(-1)' }} /> Ctrl+Z
-              </button>
-              <button
-                type="button"
-                disabled={freeDrawRedoRef.current.length === 0 && currentFreeDrawRedoRef.current.length === 0}
-                onClick={() => {
-                  if (drawingMode && currentFreeDrawRedoRef.current.length > 0) {
-                    const restoredPt = currentFreeDrawRedoRef.current[currentFreeDrawRedoRef.current.length - 1];
-                    currentFreeDrawRedoRef.current = currentFreeDrawRedoRef.current.slice(0, -1);
-                    setCurrentFreeDrawing(prev => [...prev, restoredPt]);
-                  } else if (freeDrawRedoRef.current.length > 0) {
-                    const nextSnapshot = freeDrawRedoRef.current[freeDrawRedoRef.current.length - 1];
-                    freeDrawRedoRef.current = freeDrawRedoRef.current.slice(0, -1);
-                    freeDrawUndoRef.current = [...freeDrawUndoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
-                    setFreeDrawings(nextSnapshot);
-                    setSelectionContextMenu(null);
-                    setHistoryTick(t => t + 1);
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  fontSize: '11.5px',
-                  fontWeight: 600,
-                  borderRadius: '8px',
-                  border: '1px solid var(--card-border)',
-                  background: 'var(--bg-main)',
-                  color: 'var(--text-main)',
-                  cursor: (freeDrawRedoRef.current.length > 0 || currentFreeDrawRedoRef.current.length > 0) ? 'pointer' : 'not-allowed',
-                  opacity: (freeDrawRedoRef.current.length > 0 || currentFreeDrawRedoRef.current.length > 0) ? 1 : 0.45,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '4px'
-                }}
-                title="Rehacer dibujo (Ctrl+Y)"
-              >
-                <RotateCw size={12} /> Ctrl+Y
-              </button>
-            </div>
-
-            {drawingMode && drawingMode !== 'Select' && (
-              <div className="tool-subcard">
-                <div className="tool-subcard-header">
-                  <span className="tool-subcard-title">
-                    {drawingMode === 'Point' && 'Añadiendo punto'}
-                    {drawingMode === 'Line' && 'Añadiendo línea'}
-                    {drawingMode === 'Polyline' && 'Añadiendo polilínea'}
-                    {drawingMode === 'Polygon' && 'Añadiendo polígono'}
-                  </span>
-                  <button
-                    onClick={() => { setDrawingMode(null); setCurrentFreeDrawing([]); }}
-                    className="tool-subcard-close"
-                    title="Cancelar"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-
-                <form onSubmit={handleManualCoordSubmit} className="tool-subcard-form">
-                  <input
-                    type="text"
-                    value={coordInput}
-                    onChange={e => setCoordInput(e.target.value)}
-                    placeholder="Lat, Long o X, Y"
-                    className="tool-subcard-input"
-                    autoFocus
-                  />
-                  <button type="submit" className="tool-subcard-btn" title="Añadir coordenada">
-                    <Plus size={16} strokeWidth={2.5} />
-                  </button>
-                </form>
-
-                {(drawingMode === 'Polyline' || drawingMode === 'Polygon') && currentFreeDrawing.length > 0 && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '2px', paddingTop: '6px', borderTop: '1px dashed var(--card-border)' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      {currentFreeDrawing.length} punto(s)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (currentFreeDrawing.length > (drawingMode === 'Polygon' ? 2 : 1)) {
-                          addCompletedDrawing({ type: drawingMode, positions: currentFreeDrawing });
-                          setCurrentFreeDrawing([]);
-                        } else {
-                          setToastMsg({ type: 'warning', title: 'Puntos insuficientes', message: `Se requieren al menos ${drawingMode === 'Polygon' ? 3 : 2} puntos.` });
-                        }
-                      }}
-                      style={{
-                        background: 'var(--accent-color)',
-                        color: '#fff',
-                        border: 'none',
-                        borderRadius: '6px',
-                        padding: '3px 8px',
-                        fontSize: '11px',
-                        fontWeight: '600',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px'
-                      }}
-                    >
-                      <Check size={12} /> Finalizar
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <DrawingToolsPanel
+            drawingMode={drawingMode}
+            onToggleMode={(mode) => setDrawingMode(drawingMode === mode ? null : mode)}
+            isFreePolygonActive={isDrawingPredio && drawPolygonTarget === 'free'}
+            onTogglePolygon={() => {
+              if (isDrawingPredio && drawPolygonTarget === 'free') {
+                setIsDrawingPredio(false);
+                setDrawPoints([]);
+                setMousePos(null);
+              } else {
+                startUnifiedPolygonDrawing('free');
+              }
+            }}
+            canUndo={freeDrawUndoRef.current.length > 0 || currentFreeDrawing.length > 0}
+            canRedo={freeDrawRedoRef.current.length > 0 || currentFreeDrawRedoRef.current.length > 0}
+            onUndo={() => {
+              if (currentFreeDrawing.length > 0) {
+                const removedPt = currentFreeDrawing[currentFreeDrawing.length - 1];
+                currentFreeDrawRedoRef.current = [...currentFreeDrawRedoRef.current, removedPt];
+                setCurrentFreeDrawing(prev => prev.slice(0, -1));
+              } else if (freeDrawUndoRef.current.length > 0) {
+                const prevSnapshot = freeDrawUndoRef.current[freeDrawUndoRef.current.length - 1];
+                freeDrawUndoRef.current = freeDrawUndoRef.current.slice(0, -1);
+                freeDrawRedoRef.current = [...freeDrawRedoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
+                setFreeDrawings(prevSnapshot);
+                setSelectionContextMenu(null);
+                setHistoryTick(t => t + 1);
+              }
+            }}
+            onRedo={() => {
+              if (drawingMode && currentFreeDrawRedoRef.current.length > 0) {
+                const restoredPt = currentFreeDrawRedoRef.current[currentFreeDrawRedoRef.current.length - 1];
+                currentFreeDrawRedoRef.current = currentFreeDrawRedoRef.current.slice(0, -1);
+                setCurrentFreeDrawing(prev => [...prev, restoredPt]);
+              } else if (freeDrawRedoRef.current.length > 0) {
+                const nextSnapshot = freeDrawRedoRef.current[freeDrawRedoRef.current.length - 1];
+                freeDrawRedoRef.current = freeDrawRedoRef.current.slice(0, -1);
+                freeDrawUndoRef.current = [...freeDrawUndoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
+                setFreeDrawings(nextSnapshot);
+                setSelectionContextMenu(null);
+                setHistoryTick(t => t + 1);
+              }
+            }}
+            onClose={() => setShowDrawingTools(false)}
+            coordInput={coordInput}
+            setCoordInput={setCoordInput}
+            onCoordSubmit={handleManualCoordSubmit}
+            currentPointsCount={currentFreeDrawing.length}
+            onCancelMode={() => { setDrawingMode(null); setCurrentFreeDrawing([]); }}
+            onFinish={() => {
+              if (currentFreeDrawing.length > (drawingMode === 'Polygon' ? 2 : 1)) {
+                addCompletedDrawing({ type: drawingMode, positions: currentFreeDrawing });
+                setCurrentFreeDrawing([]);
+              } else {
+                setToastMsg({ type: 'warning', title: 'Puntos insuficientes', message: `Se requieren al menos ${drawingMode === 'Polygon' ? 3 : 2} puntos.` });
+              }
+            }}
+          />
         )}
 
         {isDrawingPredio && (
@@ -5544,7 +5139,7 @@ export default function Geoportal() {
                   <button
                     type="button"
                     onClick={() => {
-                      exportFeatureToShapefile(activeFeature);
+                      exportFeatureToShapefile(activeFeature, setToastMsg);
                       setSelectionContextMenu(null);
                     }}
                     style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#16a34a', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px' }}
@@ -5557,7 +5152,7 @@ export default function Geoportal() {
                   <button
                     type="button"
                     onClick={() => {
-                      exportFeatureToCAD(activeFeature);
+                      exportFeatureToCAD(activeFeature, setToastMsg);
                       setSelectionContextMenu(null);
                     }}
                     style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#ea580c', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px' }}
@@ -6418,47 +6013,7 @@ export default function Geoportal() {
       )}
 
       {/* Tracker de Progreso GDAL (Multitask) */}
-      <div style={{ position: 'absolute', top: '20px', right: isSidebarOpen ? '340px' : '20px', display: 'flex', flexDirection: 'column', gap: '10px', zIndex: 1000, pointerEvents: 'none', transition: 'right 0.3s ease' }}>
-        {activeTasks.map(task => (
-          <div key={task.id} className={`gdal-progress-tracker ${task.minimized ? 'minimized' : ''}`} style={{ position: 'relative', bottom: 'auto', right: 'auto', width: task.minimized ? 'auto' : '320px', pointerEvents: 'auto' }}>
-            <div className="tracker-header">
-              <span className="tracker-title">
-                <Loader2 size={16} className={task.status === 'procesando' ? 'spin' : ''} />
-                <span style={{ maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={task.filename}>
-                  {task.status === 'procesando' ? `Procesando: ${task.filename}` :
-                    task.status === 'completado' ? `¡Lista: ${task.filename}!` : `Error: ${task.filename}`}
-                </span>
-              </span>
-              <div style={{ display: 'flex', gap: '5px' }}>
-                <button
-                  className="tracker-minimize"
-                  onClick={() => setActiveTasks(prev => prev.map(t => t.id === task.id ? { ...t, minimized: !t.minimized } : t))}
-                >
-                  {task.minimized ? '+' : '-'}
-                </button>
-                <button className="tracker-close" onClick={() => setActiveTasks(prev => prev.filter(t => t.id !== task.id))}>
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            {!task.minimized && (
-              <div className="tracker-body">
-                <div className="progress-bar-bg">
-                  <div
-                    className={`progress-bar-fill ${task.status}`}
-                    style={{ width: `${Math.max(0, task.progress)}%` }}
-                  ></div>
-                </div>
-                <div className="tracker-details">
-                  <span>{task.status === 'error' ? 'Fallo' : `${task.progress}% Completado`}</span>
-                  <span>GDAL Engine</span>
-                </div>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+      <GdalTaskTracker tasks={activeTasks} setTasks={setActiveTasks} isSidebarOpen={isSidebarOpen} />
       {activeTableData && (() => {
         let name = 'Vértices';
         let layerData = verticesData;
@@ -6598,138 +6153,27 @@ export default function Geoportal() {
 
       {/* Modal Reporte Planimétrico */}
       {showReportModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="glass-panel" style={{ padding: '24px', width: '400px', maxWidth: '90%', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--primary)' }}>Reporte Planimétrico</h3>
-              <button onClick={() => setShowReportModal(false)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
-            </div>
-            <div>
-              <label style={{ fontSize: '0.9rem', marginBottom: '8px', display: 'block' }}>Ingrese el Código Catastral del predio:</label>
-              <input
-                type="text"
-                className="sidebar-input"
-                value={reportCodigo}
-                onChange={(e) => setReportCodigo(e.target.value)}
-                placeholder="Ej. 010101001"
-                autoFocus
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter') {
-                    const cod = reportCodigo.trim();
-                    if (!cod) {
-                      showError('Por favor ingrese un código catastral válido.');
-                      return;
-                    }
-                    try {
-                      const res = await fetch(`${API_URL}/api/gis/codigos/buscar/${cod}`, {
-                        headers: { 'Authorization': `Bearer ${authToken}` }
-                      });
-                      if (res.ok) {
-                        setShowReportModal(false);
-                        navigate(`/reporte/planimetrico/codigo/${cod}`);
-                      } else {
-                        showError('El predio con el código especificado no existe en la base de datos.');
-                      }
-                    } catch (error) {
-                      showError('Error al conectar con el servidor.');
-                    }
-                  }
-                }}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-              <button
-                className="btn-secondary"
-                onClick={() => setShowReportModal(false)}
-                style={{ padding: '8px 16px', borderRadius: '6px', border: '1px solid var(--card-border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer' }}
-              >
-                Cancelar
-              </button>
-              <button
-                className="btn-primary"
-                onClick={async () => {
-                  const cod = reportCodigo.trim();
-                  if (!cod) {
-                    showError('Por favor ingrese un código catastral válido.');
-                    return;
-                  }
-
-                  try {
-                    const res = await fetch(`${API_URL}/api/gis/codigos/buscar/${cod}`, {
-                      headers: { 'Authorization': `Bearer ${authToken}` }
-                    });
-                    if (res.ok) {
-                      setShowReportModal(false);
-                      navigate(`/reporte/planimetrico/codigo/${cod}`);
-                    } else {
-                      showError('El predio con el código especificado no existe en la base de datos.');
-                    }
-                  } catch (error) {
-                    showError('Error al conectar con el servidor.');
-                  }
-                }}
-                style={{ padding: '8px 16px', borderRadius: '6px' }}
-              >
-                Generar Reporte
-              </button>
-            </div>
-          </div>
-        </div>
+        <ReporteCodigoModal
+          authToken={authToken}
+          onClose={() => setShowReportModal(false)}
+          onIrAReporte={(cod) => navigate(`/reporte/planimetrico/codigo/${cod}`)}
+        />
       )}
 
       {reporteLinderacionCode && (
-        <div style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.5)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          zIndex: 10000
-        }}>
-          <div style={{
-            background: 'var(--bg-panel)',
-            padding: '24px',
-            borderRadius: '8px',
-            minWidth: '350px',
-            maxWidth: '500px',
-            boxShadow: '0 4px 15px rgba(0,0,0,0.3)',
-            border: '1px solid var(--card-border)'
-          }}>
-            <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertCircle color="#8b5cf6" size={24} />
-              Reporte Planimétrico
-            </h3>
-            <p style={{ color: 'var(--text-main)', fontSize: '1rem', marginBottom: '24px' }}>
-              Deseas ir al reporte planimétrico para el código catastral: <br />
-              <strong style={{ fontSize: '1.1rem', color: '#8b5cf6', display: 'block', marginTop: '8px' }}>{reporteLinderacionCode}</strong>
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button
-                className="btn-secondary"
-                onClick={() => setReporteLinderacionCode(null)}
-                style={{ padding: '8px 16px', borderRadius: '6px', border: '1px solid var(--card-border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer' }}
-              >
-                Cancelar
-              </button>
-              <button
-                className="btn-primary"
-                onClick={() => {
-                  const targetCode = String(reporteLinderacionCode).trim();
-                  setReporteLinderacionCode(null);
-                  if (isNaN(Number(targetCode)) || targetCode.length >= 10 || targetCode.includes('TEMP') || targetCode.startsWith('offline_')) {
-                    navigate(`/reporte/planimetrico/codigo/${encodeURIComponent(targetCode)}`);
-                  } else {
-                    navigate(`/reporte/planimetrico/${targetCode}`);
-                  }
-                }}
-                style={{ padding: '8px 16px', borderRadius: '6px', background: '#8b5cf6', color: '#fff', border: 'none', cursor: 'pointer' }}
-              >
-                Ir a Reporte
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmarReporteModal
+          codigo={reporteLinderacionCode}
+          onCancel={() => setReporteLinderacionCode(null)}
+          onConfirm={() => {
+            const targetCode = String(reporteLinderacionCode).trim();
+            setReporteLinderacionCode(null);
+            if (isNaN(Number(targetCode)) || targetCode.length >= 10 || targetCode.includes('TEMP') || targetCode.startsWith('offline_')) {
+              navigate(`/reporte/planimetrico/codigo/${encodeURIComponent(targetCode)}`);
+            } else {
+              navigate(`/reporte/planimetrico/${targetCode}`);
+            }
+          }}
+        />
       )}
     </div>
   );
