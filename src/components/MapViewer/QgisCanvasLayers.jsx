@@ -170,6 +170,7 @@ export function QgisCanvasTextLayer({
             ctx.save();
             ctx.translate(cxPos, cyPos);
             if (angleRad !== 0) ctx.rotate(angleRad);
+            if (it.opacity !== undefined && it.opacity < 1) ctx.globalAlpha = it.opacity;
             ctx.strokeText(it.displayText, 3, -2);
             ctx.fillStyle = it.fontColor || '#0f172a';
             ctx.fillText(it.displayText, 3, -2);

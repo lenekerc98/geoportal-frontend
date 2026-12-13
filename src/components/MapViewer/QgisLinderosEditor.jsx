@@ -6,7 +6,7 @@ import proj4 from 'proj4';
 
 import { 
   Edit3, Move, Type, Save, Trash2, Sliders, 
-  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2, LocateFixed
+  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2, LocateFixed, MoreHorizontal, FolderOpen, Palette
 } from 'lucide-react';
 import { classifyGeoJsonGeometries, createQgisRotatedTextIcon, normalizeTextAngle, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { QgisCanvasTextLayer, QgisCanvasLinesLayer, getZoomScaledFontPx } from './QgisCanvasLayers';
@@ -17,6 +17,13 @@ import * as turf from '@turf/turf';
 if (!proj4.defs('EPSG:32717')) {
   proj4.defs('EPSG:32717', '+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs');
 }
+
+/** '#rrggbb' + opacidad (0-1) -> 'rgba(...)'; sin cambios si es opaco o no es hex. */
+const colorConOpacidad = (hex, opacity) => {
+  if (opacity === undefined || opacity >= 1 || typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${opacity})`;
+};
 
 const coordToLatLng = (c) => {
   if (!c || c.length < 2) return [0, 0];
@@ -337,6 +344,10 @@ export default function QgisLinderosEditor({
   const [drawBuffer, setDrawBuffer] = useState([]);
   const [baseOrigin, setBaseOrigin] = useState(null);
   const [selectedElement, setSelectedElement] = useState(null);
+  // Estilo masivo de textos (se aplica con un botón para no recalcular miles de textos en cada movimiento)
+  const [showBulkTextStyle, setShowBulkTextStyle] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [bulkTextStyle, setBulkTextStyle] = useState({ scale: 1, color: '#0f172a', opacity: 1, hideSymbol: true, onlyVisible: false, buscar: '', reemplazar: '', usarTamano: true, usarColor: true, usarOpacidad: true, usarSimbolo: false });
   const [hideTextPoints, setHideTextPoints] = useState(true);
   const [forceShowAllZoom, setForceShowAllZoom] = useState(false);
   const [textFontScale, setTextFontScale] = useState(1.0);
@@ -770,6 +781,47 @@ export default function QgisLinderosEditor({
     }
   };
 
+  const textoEnAlcance = (tf, bounds) => {
+    if (!bounds) return true;
+    const coords = tf.geometry?.coordinates;
+    if (!coords || coords.length < 2) return false;
+    return bounds.contains(tf._latLng || coordToLatLng(coords));
+  };
+
+  const handleApplyBulkTextStyle = () => {
+    const b = bulkTextStyle;
+    const bounds = b.onlyVisible && map ? map.getBounds() : null;
+    const buscar = b.buscar;
+    let cambiados = 0;
+    const updated = textoFeatures.map(tf => {
+      if (!textoEnAlcance(tf, bounds)) return tf;
+      const next = { ...tf };
+      if (b.usarTamano) next._fontScale = b.scale;
+      if (b.usarColor) next._fontColor = b.color;
+      if (b.usarOpacidad) next._fontOpacity = b.opacity;
+      if (b.usarSimbolo) next._hideSymbol = b.hideSymbol;
+      if (buscar) {
+        const actual = tf.properties?.texto ?? tf._parsedText ?? '';
+        if (String(actual).includes(buscar)) {
+          const nuevo = String(actual).split(buscar).join(b.reemplazar);
+          next.properties = { ...tf.properties, texto: nuevo };
+          next._parsedText = nuevo;
+        } else if (!b.usarTamano && !b.usarColor && !b.usarOpacidad && !b.usarSimbolo) {
+          return tf;
+        }
+      }
+      cambiados++;
+      return next;
+    });
+    if (cambiados === 0) {
+      Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'No hay textos para cambiar', showConfirmButton: false, timer: 2200 });
+      return;
+    }
+    pushHistory();
+    if (onUpdateTexts) onUpdateTexts(updated);
+    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `Estilo aplicado a ${cambiados} texto(s)`, showConfirmButton: false, timer: 2200 });
+  };
+
   const handleUpdateTextString = (idx, newText) => {
     const updated = [...textoFeatures];
     if (updated[idx]) {
@@ -905,7 +957,8 @@ export default function QgisLinderosEditor({
       const fontColor = tf._fontColor || (displayText.toUpperCase().includes('POTOSI') ? '#ef4444' : '#0f172a');
       const sizeScale = tf._fontScale || 1;
       const hideSymbol = tf._hideSymbol; // undefined = usar el botón global "Puntos"
-      list.push({ idx: i, key: tf._id || i, latLng, displayText, angle, fontSize, fontColor, sizeScale, hideSymbol });
+      const opacity = tf._fontOpacity ?? 1;
+      list.push({ idx: i, key: tf._id || i, latLng, displayText, angle, fontSize, fontColor, sizeScale, hideSymbol, opacity });
     }
     return list;
   }, [textoFeatures]);
@@ -983,86 +1036,18 @@ export default function QgisLinderosEditor({
             userSelect: 'none'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
             <div
               onPointerDown={handleStartBarDrag}
               style={{ cursor: 'grab', display: 'flex', alignItems: 'center', padding: '3px 2px', color: 'var(--text-muted, #64748b)' }}
-              title="Arrastra desde aquí para mover esta barra libremente"
+              title="Arrastra desde aquí para mover esta barra"
             >
               <GripVertical size={14} />
             </div>
 
-            <button
-              onClick={onToggleEditing}
-              className="qgis-bar-btn"
-              style={{ background: 'linear-gradient(135deg, #eab308, #ca8a04)', color: '#0f172a', borderColor: '#ca8a04', fontWeight: 700 }}
-              title="Pausar Edición (Ocultar barra)"
-            >
-              <Edit3 size={12} /> Pausar
-            </button>
-
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="qgis-bar-btn"
-              style={{ color: '#0284c7', borderColor: 'rgba(2, 132, 199, 0.3)', background: 'rgba(2, 132, 199, 0.08)' }}
-              title="Subir Shapefile (.zip) o GeoJSON directo"
-            >
-              <Upload size={12} /> Shape (.zip)
-            </button>
-
-            {onOpenServerLayersPicker && (
-              <button
-                onClick={onOpenServerLayersPicker}
-                className="qgis-bar-btn"
-                style={{ color: '#0369a1', borderColor: 'rgba(3, 105, 161, 0.35)', background: 'rgba(14, 165, 233, 0.12)', fontWeight: 600 }}
-                title="Cargar Shapefiles / Capas Adicionales o Puntos ya subidos en el servidor"
-              >
-                📂 Capas Subidas
-              </button>
-            )}
-
-            <button
-              onClick={() => setShowLinderosTable(!showLinderosTable)}
-              className={`qgis-bar-btn ${showLinderosTable ? 'active' : ''}`}
-              title="Tabla Local de Linderos y Textos"
-            >
-              <Table2 size={12} /> Linderos ({linderosLines.length + textoFeatures.length})
-            </button>
-
-            <button
-              onClick={handleSaveToIndexedDB}
-              className="qgis-bar-btn"
-              style={{ color: '#16a34a', borderColor: 'rgba(22, 163, 74, 0.35)', background: 'rgba(22, 163, 74, 0.08)' }}
-              title="Guardar localmente en navegador"
-            >
-              <Save size={12} /> Guardar
-            </button>
-
-            {onOpenAtlas && (
-              <button
-                onClick={onOpenAtlas}
-                className="qgis-bar-btn"
-                style={{ background: '#4f46e5', color: '#ffffff', borderColor: '#4338ca' }}
-                title="Abrir en Atlas Planimétrico"
-              >
-                <Printer size={12} /> Atlas
-              </button>
-            )}
-
-            {onCloseBar && (
-              <button
-                onClick={onCloseBar}
-                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer', padding: '2px', display: 'flex' }}
-                title="Cerrar barra"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', paddingTop: '4px', borderTop: '1px solid var(--card-border, rgba(0,0,0,0.08))' }}>
-            <button onClick={() => { setActiveTool('select'); setDrawBuffer([]); setBaseOrigin(null); }} className={`qgis-bar-btn ${activeTool === 'select' ? 'active' : ''}`}>
-              <MousePointer2 size={12} /> Mover
+            {/* Herramientas de edición */}
+            <button onClick={() => { setActiveTool('select'); setDrawBuffer([]); setBaseOrigin(null); }} className={`qgis-bar-btn ${activeTool === 'select' ? 'active' : ''}`} title="Seleccionar y mover elementos">
+              <MousePointer2 size={13} /> Mover
             </button>
             <button
               onClick={() => {
@@ -1075,15 +1060,15 @@ export default function QgisLinderosEditor({
                 }
               }}
               className={`qgis-bar-btn ${activeTool === 'edit_vertex' ? 'active' : ''}`}
-              title="Editar Vértices: clic en un predio (BD), polígono local o línea; arrastra cualquier vértice, arrastra el punto medio para insertar uno nuevo y usa clic derecho para eliminarlo"
+              title="Editar vértices: arrastra un vértice para moverlo, el punto medio para insertar uno nuevo y clic derecho para eliminarlo"
             >
-              <MousePointerClick size={12} /> Editar Vértices
+              <MousePointerClick size={13} /> Vértices
             </button>
-            <button onClick={() => { setActiveTool(activeTool === 'draw_line' ? 'select' : 'draw_line'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'draw_line' ? 'active' : ''}`}>
-              <Minus size={12} /> + Línea
+            <button onClick={() => { setActiveTool(activeTool === 'draw_line' ? 'select' : 'draw_line'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'draw_line' ? 'active' : ''}`} title="Dibujar una línea (lindero)">
+              <Minus size={13} /> Línea
             </button>
-            <button onClick={() => { setActiveTool(activeTool === 'add_text' ? 'select' : 'add_text'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'add_text' ? 'active' : ''}`}>
-              <Type size={12} /> + Texto
+            <button onClick={() => { setActiveTool(activeTool === 'add_text' ? 'select' : 'add_text'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'add_text' ? 'active' : ''}`} title="Agregar un texto en el mapa">
+              <Type size={13} /> Texto
             </button>
             <button
               onClick={() => {
@@ -1097,77 +1082,134 @@ export default function QgisLinderosEditor({
                 }
               }}
               className={`qgis-bar-btn ${activeTool === 'draw_poly' ? 'active' : ''}`}
-              style={onStartUnifiedPolygonDraw ? { color: '#059669', borderColor: 'rgba(5, 150, 105, 0.35)', background: 'rgba(16, 185, 129, 0.1)', fontWeight: 600 } : undefined}
-              title="Construir Polígono / Predio con asistente unificado de vértices P01..Pn"
+              title="Dibujar un polígono o predio vértice por vértice (P01, P02...)"
             >
-              <Hexagon size={12} /> + Polígono / Predio
+              <Hexagon size={13} /> Polígono
             </button>
-            <button
-              onClick={() => {
-                const next = activeTool === 'base_point' ? 'select' : 'base_point';
-                setActiveTool(next);
-                setBaseOrigin(null);
-                if (next === 'base_point') Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: '1. Clic en Punto Base', showConfirmButton: false, timer: 2000 });
-              }}
-              className={`qgis-bar-btn ${activeTool === 'base_point' ? 'active' : ''}`}
-            >
-              <Move size={12} /> {baseOrigin ? 'Clic Destino...' : 'Punto Base'}
-            </button>
-            <button onClick={() => setHideTextPoints(!hideTextPoints)} className="qgis-bar-btn" title="Ocultar / mostrar círculo guía">
-              {hideTextPoints ? <EyeOff size={12} /> : <Eye size={12} />} Puntos
-            </button>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-              <button
-                onClick={() => setTextFontScale(s => Math.max(0.5, Math.round((s - 0.15) * 100) / 100))}
-                className="qgis-bar-btn"
-                style={{ padding: '4px 6px' }}
-                title="Reducir tamaño de texto"
-              >
-                A-
-              </button>
-              <button
-                onClick={() => setTextFontScale(s => Math.min(2.2, Math.round((s + 0.15) * 100) / 100))}
-                className="qgis-bar-btn"
-                style={{ padding: '4px 6px' }}
-                title="Aumentar tamaño de texto"
-              >
-                A+
-              </button>
-            </div>
+
+            <span style={{ width: '1px', alignSelf: 'stretch', background: 'var(--card-border, rgba(0,0,0,0.12))', margin: '0 2px' }} />
+
             <button
               onClick={handleUndo}
               disabled={historyCounts.undo === 0 && drawBuffer.length === 0}
               className="qgis-bar-btn"
-              style={{ opacity: (historyCounts.undo === 0 && drawBuffer.length === 0) ? 0.45 : 1 }}
+              style={{ opacity: (historyCounts.undo === 0 && drawBuffer.length === 0) ? 0.4 : 1, padding: '4px 6px' }}
               title="Deshacer (Ctrl + Z)"
             >
-              <Undo2 size={12} />
+              <Undo2 size={13} />
             </button>
             <button
               onClick={handleRedo}
               disabled={historyCounts.redo === 0}
               className="qgis-bar-btn"
-              style={{ opacity: historyCounts.redo === 0 ? 0.45 : 1 }}
+              style={{ opacity: historyCounts.redo === 0 ? 0.4 : 1, padding: '4px 6px' }}
               title="Rehacer (Ctrl + Y)"
             >
-              <Redo2 size={12} />
+              <Redo2 size={13} />
             </button>
-            {needsZoomForDrag && (
+
+            <button
+              onClick={handleSaveToIndexedDB}
+              className="qgis-bar-btn"
+              style={{ color: '#ffffff', borderColor: '#15803d', background: '#16a34a', fontWeight: 700 }}
+              title="Guardar los cambios"
+            >
+              <Save size={13} /> Guardar
+            </button>
+
+            {/* Menú con el resto de opciones */}
+            <div style={{ position: 'relative' }}>
               <button
-                onClick={() => setForceShowAllZoom(!forceShowAllZoom)}
-                className={`qgis-bar-btn ${forceShowAllZoom ? 'active' : ''}`}
-                style={{ fontSize: '10px', color: forceShowAllZoom ? '#fff' : '#d97706' }}
-                title="Visibilidad automática por escala (QGIS): oculta al alejar para máxima velocidad. Clic para forzar ver de lejos."
+                onClick={() => setShowMoreMenu(v => !v)}
+                className={`qgis-bar-btn ${showMoreMenu ? 'active' : ''}`}
+                title="Más opciones"
               >
-                {forceShowAllZoom ? 'Escala Auto' : 'Zoom + (Ver Nombres)'}
+                <MoreHorizontal size={13} /> Más
               </button>
-            )}
-            {(activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0 && (
-              <button onClick={activeTool === 'draw_line' ? finishDrawingLine : finishDrawingPolygon} className="qgis-bar-btn" style={{ background: '#16a34a', color: '#fff', borderColor: '#15803d' }}>
-                <Check size={12} /> Terminar ({drawBuffer.length})
-              </button>
-            )}
+              {showMoreMenu && (
+                <div
+                  className="qgis-themed-card"
+                  style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 1200, minWidth: '230px', borderRadius: '10px', padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', boxShadow: '0 10px 30px rgba(0,0,0,0.25)' }}
+                >
+                  {[
+                    { icon: <Upload size={14} />, label: 'Subir Shapefile (.zip) o GeoJSON', onClick: () => fileInputRef.current?.click() },
+                    onOpenServerLayersPicker && { icon: <FolderOpen size={14} />, label: 'Cargar capas ya subidas', onClick: onOpenServerLayersPicker },
+                    { icon: <Table2 size={14} />, label: `Tabla de linderos y textos (${linderosLines.length + textoFeatures.length})`, onClick: () => setShowLinderosTable(!showLinderosTable) },
+                    textoFeatures.length > 0 && { icon: <Palette size={14} />, label: 'Estilo de todos los textos', onClick: () => { setShowBulkTextStyle(true); setSelectedElement(null); } },
+                    {
+                      icon: <Move size={14} />, label: 'Mover todo con punto base', onClick: () => {
+                        setActiveTool('base_point');
+                        setBaseOrigin(null);
+                        Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: '1. Clic en Punto Base', showConfirmButton: false, timer: 2000 });
+                      }
+                    },
+                    { icon: hideTextPoints ? <Eye size={14} /> : <EyeOff size={14} />, label: hideTextPoints ? 'Mostrar puntos guía de textos' : 'Ocultar puntos guía de textos', onClick: () => setHideTextPoints(!hideTextPoints) },
+                    onOpenAtlas && { icon: <Printer size={14} />, label: 'Abrir en Atlas planimétrico', onClick: onOpenAtlas },
+                  ].filter(Boolean).map(item => (
+                    <button
+                      key={item.label}
+                      onClick={() => { setShowMoreMenu(false); item.onClick(); }}
+                      style={{ display: 'flex', alignItems: 'center', gap: '9px', width: '100%', textAlign: 'left', padding: '7px 9px', border: 'none', borderRadius: '7px', background: 'transparent', color: 'var(--text-main, #0f172a)', cursor: 'pointer', fontSize: '12px' }}
+                      onMouseEnter={e => { e.currentTarget.style.background = 'rgba(2, 132, 199, 0.08)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+                    >
+                      <span style={{ color: '#0284c7', display: 'flex' }}>{item.icon}</span> {item.label}
+                    </button>
+                  ))}
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 9px', fontSize: '12px', color: 'var(--text-main, #0f172a)' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '9px' }}><Type size={14} color="#0284c7" /> Tamaño de textos</span>
+                    <span style={{ display: 'flex', gap: '3px' }}>
+                      <button onClick={() => setTextFontScale(s => Math.max(0.5, Math.round((s - 0.15) * 100) / 100))} className="qgis-bar-btn" style={{ padding: '2px 7px' }} title="Más pequeño">A−</button>
+                      <button onClick={() => setTextFontScale(s => Math.min(2.2, Math.round((s + 0.15) * 100) / 100))} className="qgis-bar-btn" style={{ padding: '2px 7px' }} title="Más grande">A+</button>
+                    </span>
+                  </div>
+
+                  <div style={{ height: '1px', background: 'var(--card-border, rgba(0,0,0,0.1))', margin: '3px 0' }} />
+                  <button
+                    onClick={() => { setShowMoreMenu(false); onToggleEditing(); }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '9px', width: '100%', textAlign: 'left', padding: '7px 9px', border: 'none', borderRadius: '7px', background: 'transparent', color: '#b45309', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}
+                  >
+                    <Edit3 size={14} /> Pausar edición
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={onCloseBar || onToggleEditing}
+              style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer', padding: '2px', display: 'flex' }}
+              title="Cerrar barra"
+            >
+              <X size={15} />
+            </button>
           </div>
+
+          {/* Avisos contextuales: solo aparecen cuando hacen falta */}
+          {(activeTool === 'base_point' || needsZoomForDrag || ((activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0)) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', paddingTop: '4px', borderTop: '1px solid var(--card-border, rgba(0,0,0,0.08))' }}>
+              {activeTool === 'base_point' && (
+                <button onClick={() => { setActiveTool('select'); setBaseOrigin(null); }} className="qgis-bar-btn active" title="Cancelar mover con punto base">
+                  <Move size={12} /> {baseOrigin ? 'Clic en el destino...' : 'Clic en el punto base...'} <X size={11} />
+                </button>
+              )}
+              {needsZoomForDrag && (
+                <button
+                  onClick={() => setForceShowAllZoom(!forceShowAllZoom)}
+                  className={`qgis-bar-btn ${forceShowAllZoom ? 'active' : ''}`}
+                  style={{ fontSize: '10px', color: forceShowAllZoom ? '#fff' : '#d97706' }}
+                  title="Visibilidad automática por escala (QGIS): oculta al alejar para máxima velocidad. Clic para forzar ver de lejos."
+                >
+                  {forceShowAllZoom ? 'Escala Auto' : 'Zoom + (Ver Nombres)'}
+                </button>
+              )}
+              {(activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0 && (
+                <button onClick={activeTool === 'draw_line' ? finishDrawingLine : finishDrawingPolygon} className="qgis-bar-btn" style={{ background: '#16a34a', color: '#fff', borderColor: '#15803d' }}>
+                  <Check size={12} /> Terminar ({drawBuffer.length})
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1221,7 +1263,7 @@ export default function QgisLinderosEditor({
           showAnchor={isEditing}
           hideSymbol={t.hideSymbol ?? hideTextPoints}
           fontSize={getZoomScaledFontPx(viewState.zoom, textFontScale * (t.sizeScale || 1))}
-          fontColor={t.fontColor}
+          fontColor={colorConOpacidad(t.fontColor, t.opacity)}
           isEditing={isEditing}
           onSelect={() => setSelectedElement({ type: 'text', index: t.idx })}
           onDragEnd={(e) => handleTextDrag(t.idx, e)}
@@ -1246,6 +1288,76 @@ export default function QgisLinderosEditor({
         />
       )}
 
+      {/* 5b. ESTILO MASIVO DE TEXTOS */}
+      {isEditing && showBulkTextStyle && !selectedElement && (
+        <div
+          className="qgis-themed-card"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
+          onWheel={e => e.stopPropagation()}
+          style={{ position: 'absolute', top: '70px', left: '20px', zIndex: 1100, borderRadius: '10px', padding: '12px', width: '270px', maxHeight: 'calc(100% - 160px)', overflowY: 'auto', fontFamily: "'Inter', sans-serif", fontSize: '11px' }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', paddingBottom: '5px' }}>
+            <span style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <Type size={14} color="#0284c7" /> Estilo de todos los textos
+            </span>
+            <button onClick={() => setShowBulkTextStyle(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}><X size={14} /></button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+              <input type="checkbox" checked={bulkTextStyle.onlyVisible} onChange={e => setBulkTextStyle(s => ({ ...s, onlyVisible: e.target.checked }))} />
+              Solo los textos visibles en pantalla
+            </label>
+
+            <div>
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
+                <span><input type="checkbox" checked={bulkTextStyle.usarTamano} onChange={e => setBulkTextStyle(s => ({ ...s, usarTamano: e.target.checked }))} /> Tamaño</span>
+                <span style={{ color: '#0284c7', fontWeight: 700 }}>×{bulkTextStyle.scale.toFixed(2)}</span>
+              </label>
+              <input type="range" min="0.5" max="3" step="0.05" disabled={!bulkTextStyle.usarTamano} value={bulkTextStyle.scale} onChange={e => setBulkTextStyle(s => ({ ...s, scale: parseFloat(e.target.value) }))} style={{ width: '100%', accentColor: '#0284c7' }} />
+            </div>
+
+            <div>
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
+                <span><input type="checkbox" checked={bulkTextStyle.usarOpacidad} onChange={e => setBulkTextStyle(s => ({ ...s, usarOpacidad: e.target.checked }))} /> Opacidad</span>
+                <span style={{ color: '#0284c7', fontWeight: 700 }}>{Math.round(bulkTextStyle.opacity * 100)}%</span>
+              </label>
+              <input type="range" min="0.1" max="1" step="0.05" disabled={!bulkTextStyle.usarOpacidad} value={bulkTextStyle.opacity} onChange={e => setBulkTextStyle(s => ({ ...s, opacity: parseFloat(e.target.value) }))} style={{ width: '100%', accentColor: '#0284c7' }} />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted, #64748b)' }}>
+                <input type="checkbox" checked={bulkTextStyle.usarColor} onChange={e => setBulkTextStyle(s => ({ ...s, usarColor: e.target.checked }))} />
+                Color:
+                <input type="color" disabled={!bulkTextStyle.usarColor} value={bulkTextStyle.color} onChange={e => setBulkTextStyle(s => ({ ...s, color: e.target.value }))} style={{ width: '32px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}>
+                <input type="checkbox" checked={bulkTextStyle.usarSimbolo} onChange={e => setBulkTextStyle(s => ({ ...s, usarSimbolo: e.target.checked }))} />
+                Sin símbolo:
+                <input type="checkbox" disabled={!bulkTextStyle.usarSimbolo} checked={bulkTextStyle.hideSymbol} onChange={e => setBulkTextStyle(s => ({ ...s, hideSymbol: e.target.checked }))} />
+              </label>
+            </div>
+
+            <div style={{ borderTop: '1px dashed var(--card-border, rgba(0,0,0,0.12))', paddingTop: '8px' }}>
+              <div style={{ color: 'var(--text-muted, #64748b)', marginBottom: '4px' }}>Reemplazar en el texto (opcional):</div>
+              <div style={{ display: 'flex', gap: '5px' }}>
+                <input type="text" placeholder="Buscar" value={bulkTextStyle.buscar} onChange={e => setBulkTextStyle(s => ({ ...s, buscar: e.target.value }))} className="input-dynamic" style={{ flex: 1, minWidth: 0, padding: '4px 6px', fontSize: '11px' }} />
+                <input type="text" placeholder="Reemplazar por" value={bulkTextStyle.reemplazar} onChange={e => setBulkTextStyle(s => ({ ...s, reemplazar: e.target.value }))} className="input-dynamic" style={{ flex: 1, minWidth: 0, padding: '4px 6px', fontSize: '11px' }} />
+              </div>
+            </div>
+
+            <button
+              onClick={handleApplyBulkTextStyle}
+              style={{ background: '#0284c7', color: '#fff', border: 'none', padding: '7px', borderRadius: '6px', cursor: 'pointer', fontWeight: 700, fontSize: '11.5px' }}
+            >
+              Aplicar a {bulkTextStyle.onlyVisible ? 'los visibles' : `${textoFeatures.length} textos`}
+            </button>
+            <span style={{ color: 'var(--text-muted, #64748b)', fontSize: '10.5px' }}>Se puede deshacer con Ctrl+Z.</span>
+          </div>
+        </div>
+      )}
+
       {/* 6. POPOVER DE SIMBOLOGÍA */}
       {isEditing && selectedElement && (
         <div
@@ -1253,7 +1365,7 @@ export default function QgisLinderosEditor({
           className="qgis-themed-card"
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
-          style={{ position: 'absolute', bottom: '20px', right: '20px', zIndex: 1100, borderRadius: '10px', padding: '12px', width: '250px', fontFamily: "'Inter', sans-serif" }}
+          style={{ position: 'absolute', top: '70px', left: '20px', zIndex: 1100, borderRadius: '10px', padding: '12px', width: '250px', maxHeight: 'calc(100% - 160px)', overflowY: 'auto', fontFamily: "'Inter', sans-serif" }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', paddingBottom: '5px' }}>
             <span style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
