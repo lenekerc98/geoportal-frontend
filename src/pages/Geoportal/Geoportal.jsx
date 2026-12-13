@@ -13,6 +13,8 @@ import { API_URL } from '../../services/api';
 import { getOfflinePredios } from '../../services/offlineDB';
 import { confirmDelete, showSuccess, showError } from '../../utils/swal';
 import { saveTemporalLayer, getTemporalLayers, deleteTemporalLayer } from '../../utils/indexedDB';
+import { removeOfflinePredio } from '../../services/offlineDB';
+import { eliminarPredio } from './services/prediosApi';
 import './Geoportal.css';
 import { AppContext } from '../../context/AppContext';
 import PredioForm from '../../components/MapViewer/PredioForm';
@@ -507,6 +509,10 @@ export default function Geoportal() {
   const [showLineas, setShowLineas] = useState(false);
   const [showReferenciasSql, setShowReferenciasSql] = useState(false);
   const [referenciasSqlData, setReferenciasSqlData] = useState(null);
+  // Predios de la BD borrados con Supr en el editor QGIS: ocultos en el mapa hasta que se
+  // guarde la edición (baja lógica en la BD) o se descarten los cambios (vuelven a aparecer).
+  const [qgisBajasPendientes, setQgisBajasPendientes] = useState([]);
+  const qgisBajaSet = useMemo(() => new Set(qgisBajasPendientes.map(p => String(p.id))), [qgisBajasPendientes]);
   const [loadingReferenciasSql, setLoadingReferenciasSql] = useState(false);
 
   // CRUD Predios
@@ -544,13 +550,14 @@ export default function Geoportal() {
   const filteredPrediosGeoJSON = useMemo(() => {
     if (!prediosData || !prediosData.features) return null;
     // Optimización masiva: si no hay ningún filtro activo, retornar el objeto base directamente sin iterar 4,524 predios
-    if (hiddenFeatureIds.length === 0 && !searchResults && selectedYear === 'Todos' && disabledSectors.size === 0) {
+    if (hiddenFeatureIds.length === 0 && !searchResults && selectedYear === 'Todos' && disabledSectors.size === 0 && qgisBajaSet.size === 0) {
       return prediosData;
     }
     const filtered = (prediosData.features || []).filter(f => {
       if (!f || !f.geometry || !f.properties) return false;
       const pid = String(f.properties.id);
       if (hiddenFeatureSet.has(pid)) return false;
+      if (qgisBajaSet.has(pid)) return false;
       if (searchResultSet && !searchResultSet.has(pid)) return false;
       if (selectedYear !== 'Todos' && (!f.properties.fecha_creacion || !String(f.properties.fecha_creacion).startsWith(selectedYear))) return false;
       // Filtro por sector desactivado (ojo apagado en la lista de sectores)
@@ -559,7 +566,7 @@ export default function Geoportal() {
       return true;
     });
     return { ...prediosData, features: filtered };
-  }, [prediosData, hiddenFeatureSet, searchResultSet, selectedYear, disabledSectors, hiddenFeatureIds.length, searchResults]);
+  }, [prediosData, hiddenFeatureSet, searchResultSet, selectedYear, disabledSectors, hiddenFeatureIds.length, searchResults, qgisBajaSet]);
 
   useEffect(() => {
     if (location.state?.selectPredioId) {
@@ -1854,6 +1861,83 @@ export default function Geoportal() {
     if (!snap) return false;
     return snap.lines !== qgisLinderosLines || snap.texts !== qgisTextoFeatures || snap.polygons !== qgisPrediosPolygons;
   };
+  const hayCambiosQgis = () => hasUnsavedQgisChanges() || qgisBajasPendientes.length > 0;
+
+  // Supr en el editor sobre elementos de la BD: los predios se marcan para baja (se aplica al guardar).
+  // Linderos y vértices de la BD dependen de su predio; los puntos de referencia vienen de SQL Server.
+  const handleQgisDeleteExternal = (items) => {
+    const predios = items.filter(x => x.layer === 'predios' && x.feature?.properties?.id != null);
+    const permitidos = can('baja_predio') ? predios : predios.filter(x => x.feature.properties.isOffline);
+    const otros = items.length - predios.length;
+    if (permitidos.length > 0) {
+      setQgisBajasPendientes(prev => {
+        const ya = new Set(prev.map(p => String(p.id)));
+        const nuevos = permitidos
+          .map(x => x.feature.properties)
+          .filter(p => !ya.has(String(p.id)))
+          .map(p => ({ id: p.id, isOffline: !!p.isOffline, offlineId: p.offline_id ?? p.id, cod: p.cod_catastral || p.codigo || String(p.id) }));
+        return [...prev, ...nuevos];
+      });
+    }
+    const avisos = [];
+    if (permitidos.length > 0) avisos.push(`${permitidos.length} predio(s) marcados para dar de baja. Se aplica al guardar (botón Guardar o al terminar la edición).`);
+    if (predios.length > permitidos.length) avisos.push(`${predios.length - permitidos.length} predio(s) no: tu rol no permite dar de baja predios.`);
+    if (otros > 0) avisos.push(`${otros} elemento(s) no se borran: los linderos y vértices de la BD se dan de baja junto con su predio y los puntos de referencia vienen de SQL Server.`);
+    if (avisos.length) setToastMsg({ type: permitidos.length > 0 ? 'info' : 'warning', title: 'Borrado en la base de datos', message: avisos.join(' ') });
+    return permitidos.length;
+  };
+
+  // Aplica las bajas pendientes (baja lógica con historial en la BD). Siempre vacía la lista:
+  // los que fallan vuelven a mostrarse en el mapa.
+  const aplicarBajasPendientes = async () => {
+    const pend = qgisBajasPendientes;
+    if (pend.length === 0) return { ok: 0, fallidos: [] };
+    const okIds = [];
+    const fallidos = [];
+    for (const p of pend) {
+      try {
+        if (p.isOffline) {
+          await removeOfflinePredio(p.offlineId);
+          okIds.push(p.id);
+        } else {
+          const r = await eliminarPredio(p.id, authToken);
+          if (r.ok) okIds.push(p.id);
+          else fallidos.push({ ...p, detail: r.detail });
+        }
+      } catch (err) {
+        fallidos.push({ ...p, detail: err?.message || String(err) });
+      }
+    }
+    if (okIds.length > 0) {
+      const okSet = new Set(okIds.map(String));
+      const quitar = (prev, campo) => (prev?.features
+        ? { ...prev, _key: Date.now(), features: prev.features.filter(f => !okSet.has(String(f.properties?.[campo]))) }
+        : prev);
+      setPrediosData(prev => quitar(prev, 'id'));
+      setLineasData(prev => quitar(prev, 'predio_id'));
+      setVerticesData(prev => quitar(prev, 'predio_id'));
+      if (pend.some(p => p.isOffline)) refreshOfflineCount();
+    }
+    setQgisBajasPendientes([]);
+    return { ok: okIds.length, fallidos };
+  };
+
+  const avisarResultadoBajas = (b) => {
+    if (!b || (b.ok === 0 && b.fallidos.length === 0)) return;
+    if (b.fallidos.length === 0) {
+      setToastMsg({ type: 'success', title: 'Predios dados de baja', message: `${b.ok} predio(s) dados de baja en la base de datos (con historial).` });
+    } else {
+      setToastMsg({ type: 'error', title: 'Bajas incompletas', message: `${b.ok} dados de baja; ${b.fallidos.length} no se pudieron (${b.fallidos.map(f => f.cod).slice(0, 5).join(', ')}): ${b.fallidos[0].detail || 'error'}. Volvieron a mostrarse en el mapa.` });
+    }
+  };
+
+  // Botón Guardar del editor: capa local + bajas pendientes en la BD
+  const guardarEdicionQgis = async () => {
+    const r = await saveQgisLocalLayer();
+    const b = await aplicarBajasPendientes();
+    avisarResultadoBajas(b);
+    return r;
+  };
 
   // === Persistencia de la capa de TEXTOS en la base de datos (tabla catastro.texto, API /api/textos) ===
   // dbTextosSyncedRef: dbId -> objeto feature tal como se cargó/sincronizó por última vez.
@@ -1993,13 +2077,17 @@ export default function Geoportal() {
 
   const requestSetQgisEditing = async (next) => {
     if (next && !can('edicion_qgis')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite usar el editor tipo QGIS.' }); return; }
-    if (next || !isQgisEditing || !hasUnsavedQgisChanges()) {
+    if (next || !isQgisEditing || !hayCambiosQgis()) {
       setIsQgisEditing(next);
       return;
     }
+    const nBajas = qgisBajasPendientes.length;
+    const partes = [];
+    if (hasUnsavedQgisChanges()) partes.push('los cambios de la capa local (linderos, textos y polígonos)');
+    if (nBajas > 0) partes.push(`la baja de ${nBajas} predio(s) en la base de datos`);
     const res = await Swal.fire({
       title: 'Terminar edición',
-      text: '¿Deseas guardar los cambios de la capa local (linderos, textos y polígonos) antes de terminar la edición?',
+      text: `¿Deseas guardar ${partes.join(' y ')} antes de terminar la edición?`,
       icon: 'question',
       showDenyButton: true,
       showCancelButton: true,
@@ -2012,7 +2100,9 @@ export default function Geoportal() {
     if (res.isConfirmed) {
       try {
         const r = await saveQgisLocalLayer();
-        setToastMsg(r.dbOk
+        const b = await aplicarBajasPendientes();
+        if (b.ok > 0 || b.fallidos.length > 0) avisarResultadoBajas(b);
+        else setToastMsg(r.dbOk
           ? { type: 'success', title: 'Cambios guardados', message: 'Textos guardados en la base de datos; linderos y polígonos en este navegador.' }
           : { type: 'warning', title: 'Guardado solo en el navegador', message: `Los textos no se pudieron guardar en la base de datos (${r.dbError}). Se reintentará en el próximo guardado.` });
         setIsQgisEditing(false);
@@ -2027,6 +2117,7 @@ export default function Geoportal() {
         setQgisTextoFeatures(snap.texts);
         setQgisPrediosPolygons(snap.polygons);
       }
+      setQgisBajasPendientes([]); // los predios marcados vuelven a mostrarse
       setToastMsg({ type: 'info', title: 'Cambios descartados', message: 'La capa volvió al estado previo a la edición.' });
       setIsQgisEditing(false);
     }
@@ -3334,8 +3425,8 @@ export default function Geoportal() {
   // Capas de la BD visibles que la herramienta "Selección" del editor puede seleccionar
   const qgisExternalSelectable = [
     { key: 'predios', singular: 'predio', plural: 'predios', features: showPredios ? (filteredPrediosGeoJSON?.features || []) : [] },
-    { key: 'lineas', singular: 'lindero', plural: 'linderos', features: showLineas ? (lineasData?.features || []) : [] },
-    { key: 'vertices', singular: 'vértice', plural: 'vértices', features: showVertices ? (verticesData?.features || []) : [] },
+    { key: 'lineas', singular: 'lindero', plural: 'linderos', features: showLineas ? (lineasData?.features || []).filter(f => !qgisBajaSet.has(String(f?.properties?.predio_id))) : [] },
+    { key: 'vertices', singular: 'vértice', plural: 'vértices', features: showVertices ? (verticesData?.features || []).filter(f => !qgisBajaSet.has(String(f?.properties?.predio_id))) : [] },
     { key: 'referencias', singular: 'punto de ref.', plural: 'puntos de ref.', features: showReferenciasSql ? (referenciasSqlData?.features || []) : [] },
   ];
 
@@ -4027,7 +4118,8 @@ export default function Geoportal() {
             onOpenServerLayersPicker={handleOpenQgisServerLayersPicker}
             onToggleEditing={() => requestSetQgisEditing(!isQgisEditing)}
             onCloseBar={() => requestSetQgisEditing(false)}
-            onSaveLayer={saveQgisLocalLayer}
+            onSaveLayer={guardarEdicionQgis}
+            onDeleteExternal={handleQgisDeleteExternal}
             linderosLines={qgisLinderosLines}
             onUpdateLines={setQgisLinderosLines}
             textoFeatures={qgisTextoFeatures}
@@ -4778,7 +4870,7 @@ export default function Geoportal() {
         {/* VECTOR: Predios */}
         {showPredios && filteredPrediosGeoJSON && filteredPrediosGeoJSON.features && (
           <PrediosLayer
-            layerKey={`predios-${prediosData._key || 'init'}-${showPredios}-${hiddenFeatureIds.length}-${searchResults ? searchResults.length : 'all'}-${selectedYear}-${disabledSectorsHash}-${colorBySector}`}
+            layerKey={`predios-${prediosData._key || 'init'}-${showPredios}-${hiddenFeatureIds.length}-${searchResults ? searchResults.length : 'all'}-${selectedYear}-${disabledSectorsHash}-${colorBySector}-${qgisBajasPendientes.length}`}
             geoJsonRef={prediosGeoJsonRef}
             data={filteredPrediosGeoJSON}
             style={getPredioStyle}
@@ -4829,8 +4921,8 @@ export default function Geoportal() {
         {/* VECTOR: Linderos */}
         {showLineas && lineasData && lineasData.features && (
           <GeoJSON
-            key={`lineas-${lineasData._key || 'init'}`}
-            data={{ ...lineasData, features: (lineasData.features || []).filter(f => f && f.geometry) }}
+            key={`lineas-${lineasData._key || 'init'}-${qgisBajasPendientes.length}`}
+            data={{ ...lineasData, features: (lineasData.features || []).filter(f => f && f.geometry && !qgisBajaSet.has(String(f.properties?.predio_id))) }}
             style={lineasStyle}
             onEachFeature={(feature, layer) => {
               layer.on('click', (e) => handleQgisSelectClick('lineas', feature, layer, e));
@@ -4841,8 +4933,8 @@ export default function Geoportal() {
         {/* VECTOR: Vértices */}
         {showVertices && verticesData && verticesData.features && (
           <GeoJSON
-            key={`vertices-${verticesData._key || 'init'}`}
-            data={{ ...verticesData, features: (verticesData.features || []).filter(f => f && f.geometry) }}
+            key={`vertices-${verticesData._key || 'init'}-${qgisBajasPendientes.length}`}
+            data={{ ...verticesData, features: (verticesData.features || []).filter(f => f && f.geometry && !qgisBajaSet.has(String(f.properties?.predio_id))) }}
             pointToLayer={(feature, latlng) => {
               return L.circleMarker(latlng, {
                 radius: 4,

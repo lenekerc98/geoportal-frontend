@@ -456,7 +456,8 @@ export default function QgisLinderosEditor({
   onChangeLayerName = null,
   externalSelectable = [], // capas de la BD visibles: [{ key, singular, plural, features }]
   selectFeatureRef = null, // el Geoportal llama selectFeatureRef.current(layer, feature, shift) al hacer clic
-  onEditExternalPredio = null
+  onEditExternalPredio = null,
+  onDeleteExternal = null // Supr sobre elementos de la BD: el Geoportal los marca para baja al guardar
 }) {
   const map = useMap();
   const fileInputRef = useRef(null);
@@ -1220,16 +1221,23 @@ export default function QgisLinderosEditor({
     });
   };
 
+  // Supr / Eliminar: lo local se borra ya (Ctrl+Z lo deshace); lo de la BD lo marca el Geoportal
+  // para baja y se aplica al guardar la edición ("Descartar cambios" lo revierte).
   const handleDeleteSelection = () => {
-    if (localSelCount === 0) return; // los elementos de la BD no se borran desde aquí
+    if (selCount === 0) return;
     const n = localSelCount;
-    pushHistory();
-    if (selSets.texts.size && onUpdateTexts) onUpdateTexts(textoFeatures.filter((_, i) => !selSets.texts.has(i)));
-    if (selSets.lines.size && onUpdateLines) onUpdateLines(linderosLines.filter((_, i) => !selSets.lines.has(i)));
-    if (selSets.polygons.size && onUpdatePredios) onUpdatePredios(prediosPolygons.filter((_, i) => !selSets.polygons.has(i)));
+    if (n > 0) {
+      pushHistory();
+      if (selSets.texts.size && onUpdateTexts) onUpdateTexts(textoFeatures.filter((_, i) => !selSets.texts.has(i)));
+      if (selSets.lines.size && onUpdateLines) onUpdateLines(linderosLines.filter((_, i) => !selSets.lines.has(i)));
+      if (selSets.polygons.size && onUpdatePredios) onUpdatePredios(prediosPolygons.filter((_, i) => !selSets.polygons.has(i)));
+    }
+    if (selSets.ext.length > 0 && onDeleteExternal) onDeleteExternal(selSets.ext);
     setMultiSel(SEL_VACIA);
     setSelectedElement(null);
-    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `${n} elemento(s) eliminado(s) · Ctrl+Z para deshacer`, showConfirmButton: false, timer: 2200 });
+    if (n > 0) {
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `${n} elemento(s) eliminado(s) · Ctrl+Z para deshacer`, showConfirmButton: false, timer: 2200 });
+    }
   };
 
   const handleStartMoveSelection = () => {
@@ -1736,14 +1744,14 @@ export default function QgisLinderosEditor({
                     <MousePointerClick size={12} /> Editar vértices
                   </button>
                 )}
-                {localSelCount > 0 && (<>
+                {localSelCount > 0 && (
                   <button onClick={handleStartMoveSelection} className="qgis-bar-btn" title="Mover con punto base los elementos locales seleccionados">
                     <Move size={12} /> Mover
                   </button>
-                  <button onClick={handleDeleteSelection} className="qgis-bar-btn" style={{ color: '#dc2626' }} title="Eliminar los elementos locales seleccionados (Supr)">
-                    <Trash2 size={12} /> Eliminar
-                  </button>
-                </>)}
+                )}
+                <button onClick={handleDeleteSelection} className="qgis-bar-btn" style={{ color: '#dc2626' }} title="Eliminar la selección (Supr). Los predios de la BD se dan de baja al guardar la edición.">
+                  <Trash2 size={12} /> Eliminar
+                </button>
                 <button onClick={clearMultiSel} className="qgis-bar-btn" title="Quitar la selección (Esc)">
                   <X size={12} /> Quitar
                 </button>
