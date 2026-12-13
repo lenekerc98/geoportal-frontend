@@ -61,6 +61,7 @@ import useCapasAdicionales from './hooks/useCapasAdicionales';
 import usePredioEdicion from './hooks/usePredioEdicion';
 import GdalTaskTracker from './components/Map/GdalTaskTracker';
 import ReporteCodigoModal from './components/Modals/ReporteCodigoModal';
+import TextStyleContextMenu from './components/Sidebar/TextStyleContextMenu';
 import ConfirmarReporteModal from './components/Modals/ConfirmarReporteModal';
 import { computeFreeFeatureStats } from './utils/dibujoGeometria';
 import { exportFeatureToShapefile, exportFeatureToCAD } from './services/exportDibujo';
@@ -1308,6 +1309,7 @@ export default function Geoportal() {
 
   // Estados del Modal de Procesamiento
   const [toastMsg, setToastMsg] = useState(null);
+  const [textStyleMenu, setTextStyleMenu] = useState(null); // { x, y } del menú de estilo de textos
   const [isDragging, setIsDragging] = useState(false);
   const [isS3ModalOpen, setIsS3ModalOpen] = useState(false);
 
@@ -3908,6 +3910,7 @@ export default function Geoportal() {
           qgisLinderosLines={qgisLinderosLines}
           qgisTextoFeatures={qgisTextoFeatures}
           onUploadTextShape={handleUploadTextShapefile}
+          onOpenTextStyleMenu={(x, y) => setTextStyleMenu({ x, y })}
           showLocalLinderosTable={showLocalLinderosTable}
           setShowLocalLinderosTable={setShowLocalLinderosTable}
           predioViewTab={predioViewTab}
@@ -5113,6 +5116,27 @@ export default function Geoportal() {
           authToken={authToken}
           onClose={() => setShowReportModal(false)}
           onIrAReporte={(cod) => navigate(`/reporte/planimetrico/codigo/${cod}`)}
+        />
+      )}
+
+      {textStyleMenu && (
+        <TextStyleContextMenu
+          x={textStyleMenu.x}
+          y={textStyleMenu.y}
+          map={map}
+          textoFeatures={qgisTextoFeatures}
+          onChangeTexts={setQgisTextoFeatures}
+          onClose={() => setTextStyleMenu(null)}
+          onSave={can('edicion_qgis') ? async () => {
+            try {
+              const r = await saveQgisLocalLayer();
+              setToastMsg(r.dbOk
+                ? { type: 'success', title: 'Textos guardados', message: 'Los cambios de estilo quedaron guardados.' }
+                : { type: 'warning', title: 'Guardado solo en este equipo', message: 'No se pudo guardar en la base de datos: ' + r.dbError });
+            } catch (e) {
+              setToastMsg({ type: 'error', title: 'Error al guardar', message: e.message });
+            }
+          } : null}
         />
       )}
 

@@ -11,6 +11,7 @@ import {
 import { classifyGeoJsonGeometries, createQgisRotatedTextIcon, normalizeTextAngle, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { QgisCanvasTextLayer, QgisCanvasLinesLayer, getZoomScaledFontPx } from './QgisCanvasLayers';
 import { saveTemporalLayer } from '../../utils/indexedDB';
+import TextStyleBulkForm, { aplicarEstiloTextos } from './TextStyleBulkForm';
 import Swal from 'sweetalert2';
 import * as turf from '@turf/turf';
 
@@ -347,7 +348,6 @@ export default function QgisLinderosEditor({
   // Estilo masivo de textos (se aplica con un botón para no recalcular miles de textos en cada movimiento)
   const [showBulkTextStyle, setShowBulkTextStyle] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [bulkTextStyle, setBulkTextStyle] = useState({ scale: 1, color: '#0f172a', opacity: 1, hideSymbol: true, onlyVisible: false, buscar: '', reemplazar: '', usarTamano: true, usarColor: true, usarOpacidad: true, usarSimbolo: false });
   const [hideTextPoints, setHideTextPoints] = useState(true);
   const [forceShowAllZoom, setForceShowAllZoom] = useState(false);
   const [textFontScale, setTextFontScale] = useState(1.0);
@@ -781,38 +781,9 @@ export default function QgisLinderosEditor({
     }
   };
 
-  const textoEnAlcance = (tf, bounds) => {
-    if (!bounds) return true;
-    const coords = tf.geometry?.coordinates;
-    if (!coords || coords.length < 2) return false;
-    return bounds.contains(tf._latLng || coordToLatLng(coords));
-  };
-
-  const handleApplyBulkTextStyle = () => {
-    const b = bulkTextStyle;
-    const bounds = b.onlyVisible && map ? map.getBounds() : null;
-    const buscar = b.buscar;
-    let cambiados = 0;
-    const updated = textoFeatures.map(tf => {
-      if (!textoEnAlcance(tf, bounds)) return tf;
-      const next = { ...tf };
-      if (b.usarTamano) next._fontScale = b.scale;
-      if (b.usarColor) next._fontColor = b.color;
-      if (b.usarOpacidad) next._fontOpacity = b.opacity;
-      if (b.usarSimbolo) next._hideSymbol = b.hideSymbol;
-      if (buscar) {
-        const actual = tf.properties?.texto ?? tf._parsedText ?? '';
-        if (String(actual).includes(buscar)) {
-          const nuevo = String(actual).split(buscar).join(b.reemplazar);
-          next.properties = { ...tf.properties, texto: nuevo };
-          next._parsedText = nuevo;
-        } else if (!b.usarTamano && !b.usarColor && !b.usarOpacidad && !b.usarSimbolo) {
-          return tf;
-        }
-      }
-      cambiados++;
-      return next;
-    });
+  const handleApplyBulkTextStyle = (opts) => {
+    const bounds = opts.onlyVisible && map ? map.getBounds() : null;
+    const { updated, cambiados } = aplicarEstiloTextos(textoFeatures, opts, bounds);
     if (cambiados === 0) {
       Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'No hay textos para cambiar', showConfirmButton: false, timer: 2200 });
       return;
@@ -1304,57 +1275,8 @@ export default function QgisLinderosEditor({
             <button onClick={() => setShowBulkTextStyle(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}><X size={14} /></button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-              <input type="checkbox" checked={bulkTextStyle.onlyVisible} onChange={e => setBulkTextStyle(s => ({ ...s, onlyVisible: e.target.checked }))} />
-              Solo los textos visibles en pantalla
-            </label>
-
-            <div>
-              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
-                <span><input type="checkbox" checked={bulkTextStyle.usarTamano} onChange={e => setBulkTextStyle(s => ({ ...s, usarTamano: e.target.checked }))} /> Tamaño</span>
-                <span style={{ color: '#0284c7', fontWeight: 700 }}>×{bulkTextStyle.scale.toFixed(2)}</span>
-              </label>
-              <input type="range" min="0.5" max="3" step="0.05" disabled={!bulkTextStyle.usarTamano} value={bulkTextStyle.scale} onChange={e => setBulkTextStyle(s => ({ ...s, scale: parseFloat(e.target.value) }))} style={{ width: '100%', accentColor: '#0284c7' }} />
-            </div>
-
-            <div>
-              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
-                <span><input type="checkbox" checked={bulkTextStyle.usarOpacidad} onChange={e => setBulkTextStyle(s => ({ ...s, usarOpacidad: e.target.checked }))} /> Opacidad</span>
-                <span style={{ color: '#0284c7', fontWeight: 700 }}>{Math.round(bulkTextStyle.opacity * 100)}%</span>
-              </label>
-              <input type="range" min="0.1" max="1" step="0.05" disabled={!bulkTextStyle.usarOpacidad} value={bulkTextStyle.opacity} onChange={e => setBulkTextStyle(s => ({ ...s, opacity: parseFloat(e.target.value) }))} style={{ width: '100%', accentColor: '#0284c7' }} />
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted, #64748b)' }}>
-                <input type="checkbox" checked={bulkTextStyle.usarColor} onChange={e => setBulkTextStyle(s => ({ ...s, usarColor: e.target.checked }))} />
-                Color:
-                <input type="color" disabled={!bulkTextStyle.usarColor} value={bulkTextStyle.color} onChange={e => setBulkTextStyle(s => ({ ...s, color: e.target.value }))} style={{ width: '32px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}>
-                <input type="checkbox" checked={bulkTextStyle.usarSimbolo} onChange={e => setBulkTextStyle(s => ({ ...s, usarSimbolo: e.target.checked }))} />
-                Sin símbolo:
-                <input type="checkbox" disabled={!bulkTextStyle.usarSimbolo} checked={bulkTextStyle.hideSymbol} onChange={e => setBulkTextStyle(s => ({ ...s, hideSymbol: e.target.checked }))} />
-              </label>
-            </div>
-
-            <div style={{ borderTop: '1px dashed var(--card-border, rgba(0,0,0,0.12))', paddingTop: '8px' }}>
-              <div style={{ color: 'var(--text-muted, #64748b)', marginBottom: '4px' }}>Reemplazar en el texto (opcional):</div>
-              <div style={{ display: 'flex', gap: '5px' }}>
-                <input type="text" placeholder="Buscar" value={bulkTextStyle.buscar} onChange={e => setBulkTextStyle(s => ({ ...s, buscar: e.target.value }))} className="input-dynamic" style={{ flex: 1, minWidth: 0, padding: '4px 6px', fontSize: '11px' }} />
-                <input type="text" placeholder="Reemplazar por" value={bulkTextStyle.reemplazar} onChange={e => setBulkTextStyle(s => ({ ...s, reemplazar: e.target.value }))} className="input-dynamic" style={{ flex: 1, minWidth: 0, padding: '4px 6px', fontSize: '11px' }} />
-              </div>
-            </div>
-
-            <button
-              onClick={handleApplyBulkTextStyle}
-              style={{ background: '#0284c7', color: '#fff', border: 'none', padding: '7px', borderRadius: '6px', cursor: 'pointer', fontWeight: 700, fontSize: '11.5px' }}
-            >
-              Aplicar a {bulkTextStyle.onlyVisible ? 'los visibles' : `${textoFeatures.length} textos`}
-            </button>
-            <span style={{ color: 'var(--text-muted, #64748b)', fontSize: '10.5px' }}>Se puede deshacer con Ctrl+Z.</span>
-          </div>
+          <TextStyleBulkForm textCount={textoFeatures.length} onApply={handleApplyBulkTextStyle} />
+          <div style={{ color: 'var(--text-muted, #64748b)', fontSize: '10.5px', marginTop: '6px' }}>Se puede deshacer con Ctrl+Z.</div>
         </div>
       )}
 

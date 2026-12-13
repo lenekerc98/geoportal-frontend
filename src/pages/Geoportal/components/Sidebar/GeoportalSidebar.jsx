@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   X,
+  Palette,
   Search,
   ChevronDown,
   ChevronRight,
@@ -92,6 +93,7 @@ export default function GeoportalSidebar({
   qgisLinderosLines = [],
   qgisTextoFeatures = [],
   onUploadTextShape = null,
+  onOpenTextStyleMenu = null,
   showLocalLinderosTable,
   setShowLocalLinderosTable,
   // SectorSwitchboard props
@@ -753,7 +755,13 @@ export default function GeoportalSidebar({
                     <div
                       className={`layer-item ${showLocalTexts ? 'active' : ''}`}
                       style={{ display: 'flex', alignItems: 'center' }}
-                      title="Capa Local de Texto / Nombres (guarda texto y txtangle)"
+                      title="Capa Local de Texto / Nombres. Clic derecho: estilo de los textos"
+                      onContextMenu={(e) => {
+                        if (!onOpenTextStyleMenu) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenTextStyleMenu(e.clientX, e.clientY);
+                      }}
                     >
                       <span
                         onClick={() => setShowLocalTexts && setShowLocalTexts(!showLocalTexts)}
@@ -808,6 +816,20 @@ export default function GeoportalSidebar({
                               <UploadCloud size={15} />
                             </button>
                           </>
+                        )}
+                        {onOpenTextStyleMenu && qgisTextoFeatures.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const r = e.currentTarget.getBoundingClientRect();
+                              onOpenTextStyleMenu(r.left - 300, r.top);
+                            }}
+                            style={{ background: 'transparent', color: '#d97706', border: '1px solid transparent', borderRadius: '4px', padding: '2px 4px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                            title="Estilo de los textos: tamaño, color, transparencia"
+                          >
+                            <Palette size={15} />
+                          </button>
                         )}
                         {can('edicion_qgis') && (
                         <button
