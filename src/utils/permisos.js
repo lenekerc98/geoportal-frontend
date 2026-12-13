@@ -40,7 +40,8 @@ export const PERMISSION_GROUPS = [
       { key: 'gestion_empresas', label: 'Empresas y proyectos', desc: 'Administrar GADs y proyectos.' },
       { key: 'cartas_topograficas', label: 'Cartas topográficas y CAD', desc: 'Módulo de cartas y archivos CAD.' },
       { key: 'parametros_sistema', label: 'Parámetros del sistema', desc: 'Configuración general.' },
-      { key: 'qgis_sync', label: 'Conexión QGIS Desktop', desc: 'Acceso desde QGIS Desktop.' },
+      { key: 'qgis_sync', label: 'Conexión QGIS Desktop (ver)', desc: 'Cuenta de solo lectura en QGIS (datos de su empresa).' },
+      { key: 'qgis_editar', label: 'Editar desde QGIS Desktop', desc: 'Crear, editar y dar de baja predios desde QGIS (requiere también "Conexión QGIS").' },
     ]
   },
 ];
