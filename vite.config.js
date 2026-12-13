@@ -3,10 +3,59 @@ import react from '@vitejs/plugin-react'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// Content-Security-Policy (solo en build: en desarrollo el preámbulo de React Fast Refresh es un script inline).
+// El origen de la API se toma de VITE_API_URL en tiempo de build.
+const TILE_HOSTS = [
+  'https://*.tile.openstreetmap.org',
+  'https://server.arcgisonline.com',
+  'https://services.arcgisonline.com',
+  'https://*.basemaps.cartocdn.com',
+  'https://mt1.google.com'
+];
+const DEV_API_HOSTS = ['http://localhost:8000', 'http://127.0.0.1:8000'];
+
+function cspPlugin() {
+  let apiOrigin = '';
+  return {
+    name: 'catastro-csp',
+    apply: 'build',
+    configResolved(config) {
+      try {
+        const raw = config.env?.VITE_API_URL;
+        if (raw) apiOrigin = new URL(raw).origin;
+      } catch {
+        apiOrigin = '';
+      }
+    },
+    transformIndexHtml(html) {
+      const csp = [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        `img-src 'self' data: blob: https: ${DEV_API_HOSTS.join(' ')}`,
+        ['connect-src', "'self'", apiOrigin, ...DEV_API_HOSTS, ...TILE_HOSTS, 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'].filter(Boolean).join(' '),
+        "worker-src 'self' blob:",
+        "manifest-src 'self'",
+        "frame-src 'self' blob:",
+        "media-src 'self' blob: data:",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'"
+      ].join('; ');
+      return html.replace(
+        '<meta charset="UTF-8" />',
+        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`
+      );
+    }
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(), 
+    cspPlugin(),
     basicSsl(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -110,18 +159,27 @@ export default defineConfig({
               }
             }
           },
+          // API: NO se cachean respuestas autenticadas en general (usuarios, auth, roles, sistema, etc.).
+          // Solo GET de geometrías para visualizar el mapa sin conexión, NetworkFirst y expiración corta.
+          // El nombre 'api-geometry-cache' se borra al cerrar sesión (src/utils/session.js).
           {
-            urlPattern: /\/api\/.*/i,
+            urlPattern: ({ url, request }) => {
+              if (request.method !== 'GET') return false;
+              const path = url.pathname;
+              if (/^\/api\/(users|auth|token|roles|system)(\/|$)/i.test(path) || /^\/token(\/|$)/i.test(path)) return false;
+              return /^\/api\/gis\/(predios|lineas|vertices|capa-adicional|capas-adicionales)(\/|$)/i.test(path)
+                && !/^\/api\/gis\/predios\/(detalle|detalle-id|fraccionar)(\/|$)/i.test(path);
+            },
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-cache',
+              cacheName: 'api-geometry-cache',
               networkTimeoutSeconds: 4,
               expiration: {
-                maxEntries: 200,
-                maxAgeSeconds: 60 * 60 * 24 * 7 // 7 Days
+                maxEntries: 60,
+                maxAgeSeconds: 60 * 60 * 12 // 12 horas
               },
               cacheableResponse: {
-                statuses: [0, 200]
+                statuses: [200]
               }
             }
           }

@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Variables de entorno (no versionar; usar .env.example como plantilla)
+.env
+.env.*
+!.env.example
+
+# Service worker generado en desarrollo (vite-plugin-pwa)
+dev-dist/
+!.env.production

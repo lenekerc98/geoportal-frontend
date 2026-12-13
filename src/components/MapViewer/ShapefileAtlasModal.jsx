@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useContext } from 'react';
+import { escapeHtml } from '../../utils/sanitize';
 import { useNavigate } from 'react-router-dom';
 import { 
   X, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, 
@@ -64,7 +65,7 @@ const createVertexLabelIcon = (label, ptLat, ptLng, centerLat, centerLng) => {
     html: `
       <div style="position: relative; width: 14px; height: 14px; background: #0284c7; border: 2.5px solid #ffffff; border-radius: 50%; box-shadow: 0 2px 5px rgba(0,0,0,0.6);">
         <span style="position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) translate(${offX.toFixed(1)}px, ${offY.toFixed(1)}px); font-size: 11px; font-weight: 800; color: #ffffff; background: #0f172a; border: 1.5px solid #38bdf8; padding: 1px 6px; border-radius: 5px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.5); pointer-events: none;">
-          ${label}
+          ${escapeHtml(label)}
         </span>
       </div>
     `,
@@ -104,7 +105,7 @@ const createDistanceLabelIcon = (medida, p1, p2, centerLat, centerLng) => {
     className: 'atlas-lindero-rotated',
     html: `
       <div style="position: absolute; transform: translate(-50%, -50%) translate(${offMx.toFixed(1)}px, ${offMy.toFixed(1)}px) rotate(${angle.toFixed(1)}deg); white-space: nowrap; font-family: 'Inter', -apple-system, sans-serif; font-size: 10px; font-weight: bold; color: #1e293b; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff, 1px -1px 0 #fff, -1px -1px 0 #fff; pointer-events: none; user-select: none;">
-        ${text}
+        ${escapeHtml(text)}
       </div>
     `,
     iconSize: [0, 0],
@@ -722,7 +723,7 @@ export default function ShapefileAtlasModal({
       onClose();
     } catch (err) {
       console.error(err);
-      Swal.fire('Error', err.message, 'error');
+      Swal.fire({ title: 'Error', text: err.message, icon: 'error' });
     } finally {
       setIsSaving(false);
     }

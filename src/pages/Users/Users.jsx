@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { API_URL } from '../../services/api';
 import { User, Plus, Edit, Trash2, ArrowLeft, Loader2, Save, X, Shield, Lock, CheckCircle, Sliders, Smartphone, RefreshCw, CheckCircle2, AlertTriangle, Building2, FolderGit2 } from 'lucide-react';
 import { confirmDelete, showSuccess, showError } from '../../utils/swal';
+import Swal from 'sweetalert2';
+import { PERMISSION_GROUPS, PERMISOS_VERSION } from '../../utils/permisos';
 
 export default function Users() {
   const [activeTab, setActiveTab] = useState('users'); // 'users' | 'roles' | 'operadores'
@@ -37,16 +39,7 @@ export default function Users() {
   });
   const [isSubmittingRole, setIsSubmittingRole] = useState(false);
 
-  const availablePermissions = [
-    { key: 'geoportal', label: 'Visor Geoportal / Mapa Interactivo', desc: 'Permite acceder al geoportal y navegar los mapas.' },
-    { key: 'edicion_predios', label: 'Creación y Edición de Predios / Linderos', desc: 'Permite dibujar predios, editar vértices y linderos.' },
-    { key: 'gestion_datos', label: 'Gestión de Datos (Ortofoto, Shapefile, DB)', desc: 'Permite subir ortofotos, cargar shapefiles y descargar la base de datos.' },
-    { key: 'catastro_4d', label: 'Catastro Histórico (4D)', desc: 'Permite consultar el mapa en fechas pasadas.' },
-    { key: 'cartas_topograficas', label: 'Cartas Topográficas y CAD', desc: 'Permite visualizar y gestionar cartas topográficas en el menú lateral.' },
-    { key: 'gestion_usuarios', label: 'Gestión de Usuarios y Roles', desc: 'Permite administrar cuentas de usuarios y sus permisos.' },
-    { key: 'gestion_empresas', label: 'Gestión de Empresas y Proyectos', desc: 'Permite administrar los GADs, empresas y proyectos.' },
-    { key: 'qgis_sync', label: 'Sincronización con QGIS Desktop', desc: 'Permite la conexión e interacción mediante plugin de QGIS.' }
-  ];
+  const availablePermissions = PERMISSION_GROUPS.flatMap(g => g.items);
 
   useEffect(() => {
     if (!authToken) {
@@ -86,9 +79,6 @@ export default function Users() {
         const permMap = {};
         rolesData.forEach(r => {
           permMap[r.id_rol] = { ...(r.permisos || {}) };
-          if (permMap[r.id_rol].cartas_topograficas === undefined) {
-            permMap[r.id_rol].cartas_topograficas = true;
-          }
         });
         setEditingRolePermissions(permMap);
         if (rolesData.length > 0) {
@@ -218,6 +208,26 @@ export default function Users() {
     if (isUpdating && !payload.password) delete payload.password;
     if (payload.id_empresa === '') payload.id_empresa = null;
 
+    // Cambiar la contraseña propia exige confirmar la actual
+    if (isUpdating && payload.password) {
+      let myUsername = '';
+      try { myUsername = JSON.parse(atob(authToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub || ''; } catch { /* token ilegible */ }
+      const target = users.find(u => u.id_usuario === editingId);
+      if (target && myUsername && target.username === myUsername) {
+        const { value: actual, isConfirmed } = await Swal.fire({
+          title: 'Confirma tu contraseña actual',
+          input: 'password',
+          inputPlaceholder: 'Contraseña actual',
+          showCancelButton: true,
+          confirmButtonText: 'Continuar',
+          cancelButtonText: 'Cancelar',
+          inputValidator: (v) => (!v ? 'Ingresa tu contraseña actual' : undefined)
+        });
+        if (!isConfirmed) return;
+        payload.password_actual = actual;
+      }
+    }
+
     try {
       const res = await fetch(url, {
         method,
@@ -283,7 +293,7 @@ export default function Users() {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          permisos: editingRolePermissions[roleId]
+          permisos: { ...(editingRolePermissions[roleId] || {}), _v: PERMISOS_VERSION }
         })
       });
       if (res.ok) {
@@ -311,7 +321,7 @@ export default function Users() {
   const handleOpenCreateRole = () => {
     const defaultPerms = {};
     availablePermissions.forEach(p => {
-      defaultPerms[p.key] = p.key === 'geoportal';
+      defaultPerms[p.key] = p.key === 'ver_geoportal' || p.key === 'buscar_predio';
     });
     setRoleFormData({
       nombre: '',
@@ -339,7 +349,7 @@ export default function Users() {
         body: JSON.stringify({
           nombre: roleFormData.nombre.trim(),
           descripcion: roleFormData.descripcion.trim(),
-          permisos: roleFormData.permisos
+          permisos: { ...roleFormData.permisos, _v: PERMISOS_VERSION }
         })
       });
 
@@ -391,6 +401,14 @@ export default function Users() {
     if (lower === 'superadmin') return 'Superadministrador';
     if (lower === 'admin') return 'Administrador';
     return name.charAt(0).toUpperCase() + name.slice(1);
+  };
+
+  const handleGroupPermissions = (roleId, group, value) => {
+    setEditingRolePermissions(prev => {
+      const updated = { ...(prev[roleId] || {}) };
+      group.items.forEach(p => { updated[p.key] = value; });
+      return { ...prev, [roleId]: updated };
+    });
   };
 
   const handleSelectAllPermissions = (roleId, value) => {
@@ -871,8 +889,26 @@ export default function Users() {
                 </div>
 
                 {/* Grid de Permisos (2 columnas elegantes y espaciosas) */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '14px' }}>
-                  {availablePermissions.map(p => {
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                {PERMISSION_GROUPS.map(g => {
+                  const groupAllOn = g.items.every(i => !!rolePerms[i.key]);
+                  const groupCount = g.items.filter(i => !!rolePerms[i.key]).length;
+                  return (
+                <div key={g.id}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', paddingBottom: '6px', borderBottom: '1px solid var(--card-border)' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      {g.label} <span style={{ fontWeight: 500, color: 'var(--text-muted)', textTransform: 'none' }}>({groupCount}/{g.items.length})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleGroupPermissions(activeRole.id_rol, g, !groupAllOn)}
+                      style={{ padding: '4px 10px', fontSize: '11.5px', borderRadius: '6px', border: '1px solid var(--card-border)', background: 'transparent', color: 'var(--accent-color)', cursor: 'pointer', fontWeight: 600 }}
+                    >
+                      {groupAllOn ? 'Desmarcar grupo' : 'Marcar grupo'}
+                    </button>
+                  </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '10px' }}>
+                  {g.items.map(p => {
                     const isChecked = !!rolePerms[p.key];
                     return (
                       <label
@@ -907,6 +943,10 @@ export default function Users() {
                       </label>
                     );
                   })}
+                </div>
+                </div>
+                  );
+                })}
                 </div>
 
                 {/* Botón de Guardado */}

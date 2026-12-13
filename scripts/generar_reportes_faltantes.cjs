@@ -14,6 +14,14 @@ const puppeteer = require('puppeteer-core');
 const path = require('path');
 const fs = require('fs');
 
+// Credenciales por variables de entorno (nunca hardcodeadas en el repositorio)
+const CATASTRO_USER = process.env.CATASTRO_USER;
+const CATASTRO_PASSWORD = process.env.CATASTRO_PASSWORD;
+if (!CATASTRO_USER || !CATASTRO_PASSWORD) {
+  console.error('[ERROR] Define las variables de entorno CATASTRO_USER y CATASTRO_PASSWORD antes de ejecutar este script.');
+  process.exit(1);
+}
+
 const BACKEND_URL = 'http://127.0.0.1:8000';
 const FRONTEND_URL = 'https://localhost:5173';
 const OUTPUT_DIR = 'C:\\LNCZ\\proyecto-catastro-2026\\Reportes-faltantes';
@@ -31,7 +39,7 @@ async function getAuthToken() {
   const res = await fetch(`${BACKEND_URL}/api/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'username=lcedeno&password=lenekerc98'
+    body: new URLSearchParams({ username: CATASTRO_USER, password: CATASTRO_PASSWORD }).toString()
   });
   if (!res.ok) {
     throw new Error(`Error de autenticación local: HTTP ${res.status}`);

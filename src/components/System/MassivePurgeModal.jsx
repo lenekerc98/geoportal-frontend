@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { escapeHtml } from '../../utils/sanitize';
 import { AlertTriangle, Trash2, X, RefreshCw, Database, CheckSquare, Square, ShieldAlert } from 'lucide-react';
 import { API_URL } from '../../services/api';
 import { AppContext } from '../../context/AppContext';
@@ -95,11 +96,11 @@ export default function MassivePurgeModal({ isOpen, onClose, onPurged }) {
         <div style="text-align: left; font-size: 0.9rem; line-height: 1.5;">
           <p style="color: #ef4444; font-weight: bold;">¡ATENCIÓN! Esta acción es irreversible.</p>
           <p><strong>Entorno:</strong> ${envNombre}</p>
-          <p><strong>Empresa objetivo:</strong> ${empresaNombre}</p>
+          <p><strong>Empresa objetivo:</strong> ${escapeHtml(empresaNombre)}</p>
           <p><strong>Elementos a borrar:</strong></p>
           <ul>
-            ${eliminarPredios ? '<li><strong>Predios y Códigos:</strong> ' + (stats?.predios || 0) + ' predios, ' + (stats?.codigos_catastrales || 0) + ' códigos catastrales (con ' + (stats?.vertices || 0) + ' vértices y ' + (stats?.linderos || 0) + ' linderos). <em>Conserva los posesionarios.</em></li>' : ''}
-            ${eliminarPosesionarios ? '<li><strong>Posesionarios:</strong> ' + (stats?.posesionarios || 0) + ' fichas de personas en el padrón</li>' : ''}
+            ${eliminarPredios ? '<li><strong>Predios y Códigos:</strong> ' + escapeHtml(stats?.predios || 0) + ' predios, ' + escapeHtml(stats?.codigos_catastrales || 0) + ' códigos catastrales (con ' + escapeHtml(stats?.vertices || 0) + ' vértices y ' + escapeHtml(stats?.linderos || 0) + ' linderos). <em>Conserva los posesionarios.</em></li>' : ''}
+            ${eliminarPosesionarios ? '<li><strong>Posesionarios:</strong> ' + escapeHtml(stats?.posesionarios || 0) + ' fichas de personas en el padrón</li>' : ''}
           </ul>
         </div>
       `,
@@ -136,12 +137,12 @@ export default function MassivePurgeModal({ isOpen, onClose, onPurged }) {
           title: 'Eliminación Exitosa',
           html: `
             <div style="text-align: center; font-size: 0.9rem;">
-              <p>${data.message}</p>
+              <p>${escapeHtml(data.message)}</p>
               <div style="background: var(--bg-lighter, #f1f5f9); padding: 10px; border-radius: 6px; margin-top: 10px; text-align: left;">
-                <div>✔ Predios eliminados: <strong>${data.deleted?.predios || 0}</strong></div>
-                <div>✔ Posesionarios eliminados: <strong>${data.deleted?.posesionarios || 0}</strong></div>
-                <div>✔ Vértices eliminados: <strong>${data.deleted?.vertices || 0}</strong></div>
-                <div>✔ Linderos eliminados: <strong>${data.deleted?.linderos || 0}</strong></div>
+                <div>✔ Predios eliminados: <strong>${escapeHtml(data.deleted?.predios || 0)}</strong></div>
+                <div>✔ Posesionarios eliminados: <strong>${escapeHtml(data.deleted?.posesionarios || 0)}</strong></div>
+                <div>✔ Vértices eliminados: <strong>${escapeHtml(data.deleted?.vertices || 0)}</strong></div>
+                <div>✔ Linderos eliminados: <strong>${escapeHtml(data.deleted?.linderos || 0)}</strong></div>
               </div>
             </div>
           `,

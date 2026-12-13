@@ -4,13 +4,13 @@ import Swal from 'sweetalert2';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, GeoJSON, ScaleControl, useMapEvents, useMap, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
 import L from 'leaflet';
-import { Plus, Maximize, Search, Save, Layers, Target, Eye, EyeOff, Trash2, X, Download, User, TableProperties, MousePointer2, UploadCloud, Loader2, FolderSearch, AlertCircle, CheckCircle2, Ruler, Edit, Menu, Navigation, ChevronDown, ChevronRight, DownloadCloud, Upload, ZoomIn, ZoomOut, Scan, Hexagon, Minus, MapPin, Clock, Database, Image, Map, Settings, Info, Boxes, Check, Sparkles, FileSpreadsheet, Scissors, RotateCw, FileText, Shield, ShieldAlert, Square, Palette, Sliders, MoreVertical , Edit3 } from 'lucide-react';
+import { Plus, Maximize, Search, Save, Layers, Target, Eye, EyeOff, Trash2, X, Download, User, TableProperties, MousePointer2, UploadCloud, Loader2, FolderSearch, AlertCircle, CheckCircle2, Ruler, Edit, Menu, Navigation, ChevronDown, ChevronRight, DownloadCloud, Upload, ZoomIn, ZoomOut, Scan, Hexagon, Minus, MapPin, Clock, Database, Image, Map, Settings, Info, Boxes, Check, Sparkles, FileSpreadsheet, Scissors, RotateCw, FileText, Shield, ShieldAlert, Square, Palette, Sliders, MoreVertical, Edit3 } from 'lucide-react';
 import proj4 from 'proj4';
 import shpwrite from '@mapbox/shp-write';
 
 import * as XLSX from 'xlsx';
-import { API_URL } from '../../services/api';
-import { getOfflinePredios, saveOfflinePredio, removeOfflinePredio, getOfflinePrediosCount } from '../../services/offlineDB';
+import { API_URL, safeDecodeJwt } from '../../services/api';
+import { getOfflinePredios, saveOfflinePredio, removeOfflinePredio, getOfflinePrediosCount, generateOfflineId, OFFLINE_META_FIELDS } from '../../services/offlineDB';
 import { confirmDelete, showSuccess, showError } from '../../utils/swal';
 import { saveTemporalLayer, getTemporalLayers, deleteTemporalLayer } from '../../utils/indexedDB';
 import './Geoportal.css';
@@ -25,7 +25,8 @@ import ShapefileUploader from '../../components/MapViewer/ShapefileUploader';
 import SplitPolygonTool from '../../components/MapViewer/SplitPolygonTool';
 import SplitPredioModal from '../../components/MapViewer/SplitPredioModal';
 import QgisLinderosEditor from '../../components/MapViewer/QgisLinderosEditor';
-import { classifyGeoJsonGeometries, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
+import { classifyGeoJsonGeometries, parseShapefileZipSafe, normalizeTextAngle } from '../../utils/cadMultiGeometryUtils';
+import { escapeHtml } from '../../utils/sanitize';
 import { detectarUbicacionCliente } from '../../utils/geoDetection';
 import { buildTransientPredioReportData } from '../../utils/geometryUtils';
 import { cleanCadastralCode } from '../../utils/cadastralUtils';
@@ -72,6 +73,7 @@ proj4.defs("EPSG:32717", "+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_de
 import { FeatureEditor, PredioVertexEditor } from './components/Map/FeatureEditor';
 import SidebarContextMenu from './components/Sidebar/SidebarContextMenu';
 import GeoportalSidebar from './components/Sidebar/GeoportalSidebar';
+import { usePermisos } from '../../utils/permisos';
 
 // Funciones optimizadas para popups bajo demanda (Lazy Popups) para reducir uso de RAM
 const buildPredioPopupHtml = (properties = {}) => {
@@ -83,13 +85,14 @@ const buildPredioPopupHtml = (properties = {}) => {
           ⚠️ PREDIO OFFLINE (Memoria Teléfono)
         </div>
       ` : ''}
-      <h4 style="margin:0 0 5px 0; color: #1e293b;">Código: ${cod_catastral || 'Pendiente'}</h4>
+      <h4 style="margin:0 0 5px 0; color: #1e293b;">Código: ${escapeHtml(cod_catastral || 'Pendiente')}</h4>
       <p style="margin:0 0 5px 0; font-size: 13px;"><b>Área:</b> ${area_ha ? Number(area_ha).toFixed(2) + ' ha' : 'Calculando...'}</p>
-      <p style="margin:0; font-size: 13px;"><b>Propietario:</b> ${nombre_posesionario || 'Sin registrar'}</p>
+      <p style="margin:0; font-size: 13px;"><b>Propietario:</b> ${escapeHtml(nombre_posesionario || 'Sin registrar')}</p>
       ${isOffline ? `<p style="margin: 6px 0 0 0; font-size: 11px; color: #d97706; font-weight: 500;">Se subirá a la base de datos central al recuperar internet.</p>` : ''}
       <button
         type="button"
-        onclick="window.openPredioAttributeTable('${id}')"
+        data-popup-action="open-predio-table"
+        data-predio-id="${escapeHtml(id)}"
         style="margin-top: 8px; width: 100%; background: #2563eb; color: #ffffff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; box-shadow: 0 2px 4px rgba(37,99,235,0.25);"
       >
         📋 Ver Tabla de Atributos
@@ -110,6 +113,7 @@ export default function Geoportal() {
   const navigate = useNavigate();
   const location = useLocation();
   const authToken = localStorage.getItem('catastro_token');
+  const { can } = usePermisos();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [sidebarContextMenu, setSidebarContextMenu] = useState(null);
   const [map, setMap] = useState(null);
@@ -301,7 +305,7 @@ export default function Geoportal() {
   const handleAddTemporalLayer = async (geojson, name, classifiedData = null) => {
     const id = `temp_${Date.now()}`;
     const color = `#${Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')}`;
-    
+
     // Si viene informacion clasificada tipo QGIS (Lineas, Textos con txtangle, Poligonos)
     if (classifiedData) {
       if (classifiedData.lines && classifiedData.lines.length > 0) setQgisLinderosLines(classifiedData.lines);
@@ -313,10 +317,10 @@ export default function Geoportal() {
       setIsQgisEditing(true);
     }
 
-    const layer = { 
-      id, 
-      name: name || "Linderos", 
-      geojson, 
+    const layer = {
+      id,
+      name: name || "Linderos",
+      geojson,
       color,
       classifiedData: classifiedData || null,
       isQgisLayer: !!classifiedData
@@ -338,12 +342,27 @@ export default function Geoportal() {
       if (layers && layers.length > 0) {
         setTemporalLayers(layers);
         const activeMap = {};
-        layers.forEach(l => {
+        // La capa del editor ('qgis_linderos_local') es la versión guardada más reciente:
+        // se procesa al final y se restaura completa (aunque alguna lista esté vacía),
+        // para que capas QGIS antiguas no la pisen según el orden de IndexedDB.
+        const ordered = [...layers.filter(l => l.id !== 'qgis_linderos_local'), ...layers.filter(l => l.id === 'qgis_linderos_local')];
+        ordered.forEach(l => {
           activeMap[l.id] = true;
           if (l.isQgisLayer && l.classifiedData) {
-            if (l.classifiedData.lines?.length) setQgisLinderosLines(l.classifiedData.lines);
-            if (l.classifiedData.texts?.length) setQgisTextoFeatures(l.classifiedData.texts);
-            if (l.classifiedData.polygons?.length) setQgisPrediosPolygons(l.classifiedData.polygons);
+            if (l.id === 'qgis_linderos_local') {
+              setQgisLinderosLines(l.classifiedData.lines || []);
+              // Los textos los manda la base de datos (catastro.texto): si ya llegaron, solo se
+              // agregan los locales aún no subidos (sin _dbId), sin pisar la versión de la BD.
+              const localTexts = l.classifiedData.texts || [];
+              setQgisTextoFeatures(prev => (textosDbLoadedRef.current
+                ? [...prev.filter(t => t._dbId), ...localTexts.filter(t => !t._dbId)]
+                : localTexts));
+              setQgisPrediosPolygons(l.classifiedData.polygons || []);
+            } else {
+              if (l.classifiedData.lines?.length) setQgisLinderosLines(l.classifiedData.lines);
+              if (l.classifiedData.texts?.length) setQgisTextoFeatures(l.classifiedData.texts);
+              if (l.classifiedData.polygons?.length) setQgisPrediosPolygons(l.classifiedData.polygons);
+            }
             if (l.name) setQgisActiveLayerName(l.name);
           }
         });
@@ -489,20 +508,55 @@ export default function Geoportal() {
   const toggleCategory = (cat) => setCollapsedCategories(prev => ({ ...prev, [cat]: !prev[cat] }));
 
   const [isDrawingPredio, setIsDrawingPredio] = useState(false);
+  const [drawPolygonTarget, setDrawPolygonTarget] = useState('predio'); // 'predio' | 'predio_form' | 'qgis' | 'free'
   const [drawingMode, setDrawingMode] = useState(null); // 'Point', 'Line', 'Polyline', 'Polygon', 'Select'
   const [freeDrawings, setFreeDrawings] = useState([]); // Array de bosquejos dibujados
   const [currentFreeDrawing, setCurrentFreeDrawing] = useState([]);
   const [showDrawingTools, setShowDrawingTools] = useState(false);
   const [selectedFeatureIds, setSelectedFeatureIds] = useState([]);
   const [editingFeatureId, setEditingFeatureId] = useState(null);
+  const [showContextVertices, setShowContextVertices] = useState(false);
+  const [, setHistoryTick] = useState(0);
+
+  // Pilas de historial Undo / Redo (Ctrl+Z / Ctrl+Y)
+  const freeDrawUndoRef = useRef([]);
+  const freeDrawRedoRef = useRef([]);
+  const currentFreeDrawRedoRef = useRef([]);
+  const drawPointsUndoRef = useRef([]);
+  const drawPointsRedoRef = useRef([]);
+  const editingVerticesUndoRef = useRef([]);
+  const editingVerticesRedoRef = useRef([]);
+
+  const cloneDrawingsSnapshot = (list) =>
+    (Array.isArray(list) ? list : []).map(item => ({
+      ...item,
+      positions: Array.isArray(item.positions)
+        ? item.positions.map(p => (Array.isArray(p) ? [...p] : { lat: p.lat, lng: p.lng }))
+        : []
+    }));
+
+  const pushFreeDrawSnapshot = (snapshotList) => {
+    freeDrawUndoRef.current = [...freeDrawUndoRef.current.slice(-59), cloneDrawingsSnapshot(snapshotList)];
+    freeDrawRedoRef.current = [];
+    setHistoryTick(t => t + 1);
+  };
 
   const addCompletedDrawing = (drawing) => {
     const drawingWithId = { ...drawing, id: drawing.id || `fd_${Date.now()}_${Math.random().toString(36).substr(2, 9)}` };
-    setFreeDrawings(prev => [...prev, drawingWithId]);
+    currentFreeDrawRedoRef.current = [];
+    setFreeDrawings(prev => {
+      pushFreeDrawSnapshot(prev);
+      return [...prev, drawingWithId];
+    });
+    return drawingWithId.id;
   };
 
   const removeLastDrawing = () => {
-    setFreeDrawings(prev => prev.slice(0, -1));
+    setFreeDrawings(prev => {
+      if (prev.length === 0) return prev;
+      pushFreeDrawSnapshot(prev);
+      return prev.slice(0, -1);
+    });
   };
 
   const [selectionContextMenu, setSelectionContextMenu] = useState(null);
@@ -523,6 +577,148 @@ export default function Geoportal() {
     return rawCoords.map(pt => {
       const utm = proj4('EPSG:4326', 'EPSG:32717', [pt.lng, pt.lat]);
       return [utm[0], utm[1]];
+    });
+  };
+
+  // Cálculo geométrico inteligente en UTM 17S (Punto, Línea/Polilínea, Polígono con regla 0.500 ha)
+  const computeFreeFeatureStats = useCallback((feature) => {
+    if (!feature) return null;
+    const utmCoords = getFeatureUTMCoords(feature);
+    if (!utmCoords || utmCoords.length === 0) return null;
+
+    const toLatLng = (utmPt) => {
+      const wgs = proj4('EPSG:32717', 'EPSG:4326', [utmPt[0], utmPt[1]]);
+      return [wgs[1], wgs[0]];
+    };
+
+    const type = feature.type || 'Polygon';
+
+    if (type === 'Point') {
+      const [x, y] = utmCoords[0];
+      return {
+        type: 'Point',
+        label: 'Punto Dibujado',
+        x,
+        y,
+        utmCoords,
+        copyText: `Este (X): ${x.toFixed(2)}, Norte (Y): ${y.toFixed(2)}`
+      };
+    }
+
+    if (type === 'Line' || type === 'Polyline') {
+      const segLengths = [];
+      let totalLengthM = 0;
+      for (let i = 1; i < utmCoords.length; i++) {
+        const len = Math.hypot(utmCoords[i][0] - utmCoords[i - 1][0], utmCoords[i][1] - utmCoords[i - 1][1]);
+        segLengths.push(len);
+        totalLengthM += len;
+      }
+
+      const startPt = utmCoords[0];
+      const endPt = utmCoords[utmCoords.length - 1];
+      let midPt = [(startPt[0] + endPt[0]) / 2, (startPt[1] + endPt[1]) / 2];
+
+      if (totalLengthM > 0 && segLengths.length > 0) {
+        const halfDist = totalLengthM / 2;
+        let acc = 0;
+        for (let i = 0; i < segLengths.length; i++) {
+          const segLen = segLengths[i];
+          if (acc + segLen >= halfDist) {
+            const ratio = segLen > 0 ? (halfDist - acc) / segLen : 0.5;
+            midPt = [
+              utmCoords[i][0] + (utmCoords[i + 1][0] - utmCoords[i][0]) * ratio,
+              utmCoords[i][1] + (utmCoords[i + 1][1] - utmCoords[i][1]) * ratio
+            ];
+            break;
+          }
+          acc += segLen;
+        }
+      }
+
+      return {
+        type,
+        label: type === 'Line' ? 'Línea Simple' : `Polilínea (${utmCoords.length} vértices)`,
+        totalLengthM,
+        startPt,
+        midPt,
+        endPt,
+        startLatLng: toLatLng(startPt),
+        midLatLng: toLatLng(midPt),
+        endLatLng: toLatLng(endPt),
+        utmCoords,
+        copyText:
+          `Longitud: ${totalLengthM.toFixed(2)} m\n` +
+          `Punto Inicial: X=${startPt[0].toFixed(2)}, Y=${startPt[1].toFixed(2)}\n` +
+          `Punto Medio:   X=${midPt[0].toFixed(2)}, Y=${midPt[1].toFixed(2)}\n` +
+          `Punto Final:   X=${endPt[0].toFixed(2)}, Y=${endPt[1].toFixed(2)}`
+      };
+    }
+
+    // Polígono
+    const n = utmCoords.length;
+    let signedArea2 = 0;
+    let perimeterM = 0;
+    let cxAcc = 0;
+    let cyAcc = 0;
+
+    for (let i = 0; i < n; i++) {
+      const [x0, y0] = utmCoords[i];
+      const [x1, y1] = utmCoords[(i + 1) % n];
+      const cross = x0 * y1 - x1 * y0;
+      signedArea2 += cross;
+      cxAcc += (x0 + x1) * cross;
+      cyAcc += (y0 + y1) * cross;
+      perimeterM += Math.hypot(x1 - x0, y1 - y0);
+    }
+
+    const signedArea = signedArea2 / 2;
+    const areaM2 = Math.abs(signedArea);
+    const areaHa = areaM2 / 10000;
+    let centroidPt;
+    if (Math.abs(signedArea) > 1e-6) {
+      centroidPt = [cxAcc / (6 * signedArea), cyAcc / (6 * signedArea)];
+    } else {
+      const sum = utmCoords.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1]], [0, 0]);
+      centroidPt = [sum[0] / n, sum[1] / n];
+    }
+
+    // Regla solicitada: > 0.500 ha -> mostrar en hectáreas; <= 0.500 ha -> mostrar en metros cuadrados
+    const isOverHalfHa = areaHa > 0.5;
+    const formattedM2 = `${areaM2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
+    const formattedHa = `${areaHa.toFixed(4)} ha`;
+
+    return {
+      type: 'Polygon',
+      label: `Polígono (${n} vértices)`,
+      areaM2,
+      areaHa,
+      isOverHalfHa,
+      primaryAreaText: isOverHalfHa ? formattedHa : formattedM2,
+      secondaryAreaText: isOverHalfHa ? `${formattedM2} (> 0.500 ha)` : `${formattedHa} (≤ 0.500 ha)`,
+      perimeterM,
+      centroidPt,
+      centroidLatLng: toLatLng(centroidPt),
+      utmCoords,
+      copyText:
+        `Área: ${isOverHalfHa ? formattedHa : formattedM2} (${isOverHalfHa ? formattedM2 : formattedHa})\n` +
+        `Perímetro: ${perimeterM.toFixed(2)} m\n` +
+        `Punto Medio (Centroide): X=${centroidPt[0].toFixed(2)}, Y=${centroidPt[1].toFixed(2)}\n` +
+        utmCoords.map((pt, idx) => `P${String(idx + 1).padStart(2, '0')}: ${pt[0].toFixed(2)} ${pt[1].toFixed(2)}`).join('\n')
+    };
+  }, []);
+
+  const openSmartFeatureContextMenu = (clientX, clientY, latlng, feature) => {
+    const menuWidth = 315;
+    const menuHeight = 410;
+    const safeX = typeof window !== 'undefined' ? Math.max(12, Math.min(clientX + 8, window.innerWidth - menuWidth)) : clientX;
+    const safeY = typeof window !== 'undefined' ? Math.max(12, Math.min(clientY + 6, window.innerHeight - menuHeight)) : clientY;
+    setShowContextVertices(false);
+    setSelectedFeatureIds([feature.id]);
+    setSelectionContextMenu({
+      x: safeX,
+      y: safeY,
+      latlng,
+      featureId: feature.id
     });
   };
 
@@ -591,10 +787,10 @@ export default function Geoportal() {
         setToastMsg({ type: 'success', title: 'Exportado', message: 'Shapefile (.zip) descargado en EPSG:32717.' });
       }).catch(err => {
         console.error("SHP Export Error:", err);
-        Swal.fire('Error', 'Error al exportar Shapefile: ' + err.message, 'error');
+        Swal.fire({ title: 'Error', text: 'Error al exportar Shapefile: ' + err.message, icon: 'error' });
       });
     } catch (err) {
-      Swal.fire('Error', 'Error al generar Shapefile: ' + err.message, 'error');
+      Swal.fire({ title: 'Error', text: 'Error al generar Shapefile: ' + err.message, icon: 'error' });
     }
   };
 
@@ -636,37 +832,38 @@ export default function Geoportal() {
       URL.revokeObjectURL(url);
       setToastMsg({ type: 'success', title: 'Exportado', message: 'Archivo CAD (.dxf) descargado en UTM 17S.' });
     } catch (err) {
-      Swal.fire('Error', 'Error al generar CAD: ' + err.message, 'error');
+      Swal.fire({ title: 'Error', text: 'Error al generar CAD: ' + err.message, icon: 'error' });
     }
   };
 
   const handleFeatureInteraction = {
     click: (e, d) => {
-      if (drawingMode === 'Select') {
+      if (drawingMode === 'Select' || !drawingMode) {
         if (e.originalEvent) { L.DomEvent.stop(e.originalEvent); }
-        setSelectedFeatureIds(prev => {
-          if (prev.includes(d.id)) return prev.filter(id => id !== d.id);
-          if (e.originalEvent && e.originalEvent.shiftKey) return [...prev, d.id];
-          return [d.id];
-        });
+        if (e.originalEvent && e.originalEvent.shiftKey) {
+          setSelectionContextMenu(null);
+          setSelectedFeatureIds(prev => prev.includes(d.id) ? prev.filter(id => id !== d.id) : [...prev, d.id]);
+          return;
+        }
+        const clientX = e.originalEvent ? e.originalEvent.clientX : 260;
+        const clientY = e.originalEvent ? e.originalEvent.clientY : 180;
+        openSmartFeatureContextMenu(clientX, clientY, e.latlng, d);
       }
     },
     dblclick: (e, d) => {
       if (e.originalEvent) { L.DomEvent.stop(e.originalEvent); }
+      setSelectionContextMenu(null);
       setEditingFeatureId(d.id);
       setDrawingMode(null);
     },
     contextmenu: (e, d) => {
-      if (e.originalEvent) { L.DomEvent.stop(e.originalEvent); }
-      if (!selectedFeatureIds.includes(d.id)) {
-        setSelectedFeatureIds([d.id]);
+      if (e.originalEvent) {
+        L.DomEvent.stop(e.originalEvent);
+        e.originalEvent.stopPropagation();
       }
-      if (e.originalEvent) e.originalEvent.stopPropagation();
-      setSelectionContextMenu({
-        x: e.originalEvent.clientX,
-        y: e.originalEvent.clientY,
-        latlng: e.latlng
-      });
+      const clientX = e.originalEvent ? e.originalEvent.clientX : 260;
+      const clientY = e.originalEvent ? e.originalEvent.clientY : 180;
+      openSmartFeatureContextMenu(clientX, clientY, e.latlng, d);
     }
   };
 
@@ -677,11 +874,11 @@ export default function Geoportal() {
     const handleGlobalKey = (e) => {
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFeatureIds.length > 0 && !editingFeatureId) {
         // Prevent if typing in an input
-        if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
         Swal.fire({
           title: '¿Eliminar dibujo(s)?',
-          text: 'Esta acción solo borrará el dibujo localmente de su mapa.',
+          text: 'Esta acción borrará la figura del mapa (puedes restaurarla con Ctrl+Z).',
           icon: 'warning',
           showCancelButton: true,
           confirmButtonColor: '#ef4444',
@@ -690,9 +887,13 @@ export default function Geoportal() {
           cancelButtonText: 'Cancelar'
         }).then((result) => {
           if (result.isConfirmed) {
-            setFreeDrawings(prev => prev.filter(f => !selectedFeatureIds.includes(f.id)));
+            setFreeDrawings(prev => {
+              pushFreeDrawSnapshot(prev);
+              return prev.filter(f => !selectedFeatureIds.includes(f.id));
+            });
             setSelectedFeatureIds([]);
-            setToastMsg({ type: 'success', title: 'Eliminado', message: 'Dibujo eliminado localmente.' });
+            setSelectionContextMenu(null);
+            setToastMsg({ type: 'success', title: 'Eliminado', message: 'Figura eliminada (Ctrl+Z para deshacer).' });
           }
         });
       }
@@ -970,7 +1171,24 @@ export default function Geoportal() {
       });
     };
 
+    // Delegación de eventos para botones dentro de popups Leaflet (sin onclick inline: evita XSS)
+    const handlePopupActionClick = (ev) => {
+      const target = ev.target && ev.target.closest ? ev.target.closest('[data-popup-action]') : null;
+      if (!target) return;
+      const action = target.getAttribute('data-popup-action');
+      if (action === 'open-predio-table') {
+        ev.preventDefault();
+        window.openPredioAttributeTable(target.getAttribute('data-predio-id'));
+      } else if (action === 'usar-referencia-sql') {
+        ev.preventDefault();
+        const d = target.dataset;
+        window.usarReferenciaSql(d.cod, d.titular, d.prop, d.sitio, Number(d.rcx), Number(d.rcy));
+      }
+    };
+    document.addEventListener('click', handlePopupActionClick, true);
+
     return () => {
+      document.removeEventListener('click', handlePopupActionClick, true);
       delete window.openPredioAttributeTable;
       delete window.usarReferenciaSql;
     };
@@ -1103,7 +1321,7 @@ export default function Geoportal() {
           if (yCol === -1) yCol = 1;
 
           // Agrupar filas por código catastral
-          const prediosMap = new Map();
+          const prediosMap = new globalThis.Map();
           for (let i = 1; i < rows.length; i++) {
             const row = rows[i];
             if (!row || row.length === 0) continue;
@@ -1618,6 +1836,7 @@ export default function Geoportal() {
   }, [activeEmpresa?.id, activeProyecto?.id]);
 
   const handleStartFraccionamiento = () => {
+    if (!isSplittingPredio && !can('fraccionar_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite fraccionar predios.' }); return; }
     if (isSplittingPredio) {
       setIsSplittingPredio(false);
       setSplitTargetPredio(null);
@@ -1700,18 +1919,18 @@ export default function Geoportal() {
             <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px; margin-bottom: 12px;">
               <span style="font-weight: 700; color: #166534;">🗓️ Vigencia Catastral:</span>
               <p style="margin: 4px 0 0 0; color: #15803d; font-size: 12px;">
-                El <b>predio general/matriz</b> continúa vigente durante el año fiscal en curso (${new Date().getFullYear()}). Los dos lotes fraccionados entrarán en vigencia oficial a partir del <b>${resData.vigencia || 'próximo año fiscal'}</b>.
+                El <b>predio general/matriz</b> continúa vigente durante el año fiscal en curso (${new Date().getFullYear()}). Los dos lotes fraccionados entrarán en vigencia oficial a partir del <b>${escapeHtml(resData.vigencia || 'próximo año fiscal')}</b>.
               </p>
             </div>
             <ul style="padding-left: 18px; margin: 0;">
               <li style="margin-bottom: 8px;">
-                <b>Lote 1 (Remanente):</b> ${resData.lote1_cod || payload.lote1.cod_catastral}<br/>
-                <span style="color: #2563eb; font-weight: 600;">Titular:</span> ${resData.lote1_titular || splitTargetPredio?.properties?.nombre_posesionario || 'Mismo Titular'}<br/>
+                <b>Lote 1 (Remanente):</b> ${escapeHtml(resData.lote1_cod || payload.lote1.cod_catastral)}<br/>
+                <span style="color: #2563eb; font-weight: 600;">Titular:</span> ${escapeHtml(resData.lote1_titular || splitTargetPredio?.properties?.nombre_posesionario || 'Mismo Titular')}<br/>
                 <span style="color: #64748b;">Área:</span> <b>${payload.lote1.area_m2.toFixed(1)} m²</b> (${payload.lote1.area_ha.toFixed(4)} ha)
               </li>
               <li>
-                <b>Lote 2 (Fracción):</b> ${resData.lote2_cod || payload.lote2.cod_catastral}<br/>
-                <span style="color: #059669; font-weight: 600;">Titular:</span> ${resData.lote2_titular || payload.lote2.nombre || 'Nuevo Titular'}<br/>
+                <b>Lote 2 (Fracción):</b> ${escapeHtml(resData.lote2_cod || payload.lote2.cod_catastral)}<br/>
+                <span style="color: #059669; font-weight: 600;">Titular:</span> ${escapeHtml(resData.lote2_titular || payload.lote2.nombre || 'Nuevo Titular')}<br/>
                 <span style="color: #64748b;">Área:</span> <b>${payload.lote2.area_m2.toFixed(1)} m²</b> (${payload.lote2.area_ha.toFixed(4)} ha)
               </li>
             </ul>
@@ -1739,14 +1958,33 @@ export default function Geoportal() {
   const handleSavePredio = async (predioData) => {
     const isUpdate = !!editingPredio;
     const isOfflineEdit = isUpdate && editingPredio.isOffline;
-    const url = (isUpdate && !isOfflineEdit) ? `${API_URL}/api/gis/predios/${editingPredio.id}` : `${API_URL}/api/gis/predios`;
-    const method = (isUpdate && !isOfflineEdit) ? 'PUT' : 'POST';
+    // Un registro offline puede ser la edición pendiente de un predio que ya existe en el servidor
+    const offlineUpdateTargetId = isOfflineEdit && editingPredio._op === 'update' ? editingPredio._predio_id : null;
+    const serverUpdateId = (isUpdate && !isOfflineEdit) ? editingPredio.id : offlineUpdateTargetId;
+    const url = serverUpdateId ? `${API_URL}/api/gis/predios/${serverUpdateId}` : `${API_URL}/api/gis/predios`;
+    const method = serverUpdateId ? 'PUT' : 'POST';
+
+    // Clave de idempotencia (offline_id): se genera ANTES del primer intento para que, si la petición
+    // llegó al servidor pero la respuesta se perdió (timeout), la re-sincronización no duplique el predio.
+    const offlineId = isOfflineEdit ? editingPredio.offline_id : generateOfflineId();
+    const offlineMeta = isOfflineEdit
+      ? {}
+      : {
+        op: isUpdate ? 'update' : 'create',
+        predioId: isUpdate ? editingPredio.id : null,
+        user: currentUser?.sub || null,
+        empresaId: activeEmpresa?.id ?? null
+      };
+    const saveLocally = () => {
+      const localData = { ...predioData, offline_id: offlineId };
+      delete localData.isOffline;
+      return saveOfflinePredio(localData, offlineMeta);
+    };
 
     // 1. Si el dispositivo ya detectó que está offline, guardar directo en la memoria del teléfono
     if (!navigator.onLine) {
       try {
-        if (isOfflineEdit) predioData.offline_id = editingPredio.offline_id;
-        await saveOfflinePredio(predioData);
+        await saveLocally();
         await refreshOfflineCount();
         setToastMsg({
           type: 'warning',
@@ -1768,15 +2006,18 @@ export default function Geoportal() {
     const timeoutId = setTimeout(() => controller.abort(), 6000);
 
     try {
-      if (isOfflineEdit) {
-        delete predioData.isOffline;
-        delete predioData.offline_id;
-      }
+      const requestBody = { ...predioData };
+      delete requestBody.isOffline;
+      delete requestBody.offline_id;
+      delete requestBody.timestamp;
+      OFFLINE_META_FIELDS.forEach(k => delete requestBody[k]);
+      if (isOfflineEdit && String(requestBody.id) === String(editingPredio.offline_id)) delete requestBody.id;
+      if (method === 'POST') requestBody.offline_id = offlineId;
 
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-        body: JSON.stringify(predioData),
+        body: JSON.stringify(requestBody),
         signal: controller.signal
       });
       clearTimeout(timeoutId);
@@ -1817,11 +2058,20 @@ export default function Geoportal() {
         });
 
         if (showPredios) fetchMapData();
+      } else if (res.status === 409) {
+        // El servidor ya registró este offline_id (reintento idempotente): no duplicar
+        if (isOfflineEdit) {
+          await removeOfflinePredio(editingPredio.offline_id);
+          await refreshOfflineCount();
+        }
+        showSuccess('El predio ya estaba registrado en el servidor');
+        setIsAddingPredio(false);
+        setEditingPredio(null);
+        if (showPredios) fetchMapData();
       } else {
         // Si el servidor falla (500, 502, 503, 504 Gateway Timeout por señal celular deficiente), respaldar en local
         if (res.status >= 500 || res.status === 408) {
-          if (isOfflineEdit) predioData.offline_id = editingPredio.offline_id;
-          await saveOfflinePredio(predioData);
+          await saveLocally();
           await refreshOfflineCount();
           setToastMsg({
             type: 'warning',
@@ -1842,8 +2092,7 @@ export default function Geoportal() {
       // Timeout o corte de red -> Guardar en el teléfono
       if (err.name === 'AbortError' || err.message.includes('Failed to fetch') || err.name === 'TypeError' || !navigator.onLine) {
         try {
-          if (isOfflineEdit) predioData.offline_id = editingPredio.offline_id;
-          await saveOfflinePredio(predioData);
+          await saveLocally();
           await refreshOfflineCount();
           setToastMsg({
             type: 'warning',
@@ -1862,6 +2111,9 @@ export default function Geoportal() {
     }
   };
 
+  // Candado para evitar sincronizaciones concurrentes (evento 'online' + montaje + botón manual)
+  const isSyncingRef = useRef(false);
+
   const syncOfflineData = async (manual = false) => {
     if (!navigator.onLine || !authToken) {
       if (manual) {
@@ -1869,6 +2121,13 @@ export default function Geoportal() {
       }
       return;
     }
+    if (isSyncingRef.current) {
+      if (manual) {
+        setToastMsg({ type: 'info', title: 'Sincronización en curso', message: 'Ya se están subiendo los predios pendientes. Espera a que termine.' });
+      }
+      return;
+    }
+    isSyncingRef.current = true;
 
     setIsSyncing(true);
     try {
@@ -1878,21 +2137,34 @@ export default function Geoportal() {
         if (manual) {
           setToastMsg({ type: 'info', title: 'Al Día', message: 'No hay predios pendientes de sincronizar en tu teléfono.' });
         }
-        setIsSyncing(false);
         return;
       }
 
+      const currentUsername = safeDecodeJwt(authToken)?.sub || null;
+
       let synced = 0;
+      let skippedOtherUser = 0;
       let newPosesionarios = 0;
       let linkedPosesionarios = 0;
 
       for (const p of offlinePredios) {
-        const payload = { ...p };
         const offlineId = p.offline_id;
+
+        // No enviar registros capturados por otro usuario con la sesión actual
+        if (p._user && currentUsername && p._user !== currentUsername) {
+          skippedOtherUser++;
+          continue;
+        }
+
+        // Registros antiguos sin _op se tratan como creación
+        const op = p._op === 'update' && p._predio_id ? 'update' : 'create';
+
+        const payload = { ...p };
         delete payload.offline_id;
         delete payload.isOffline;
         delete payload.timestamp;
-        if (typeof payload.id === 'string' && payload.id.startsWith('offline_')) {
+        OFFLINE_META_FIELDS.forEach(k => delete payload[k]);
+        if (payload.id === offlineId || (typeof payload.id === 'string' && payload.id.startsWith('offline_'))) {
           delete payload.id;
         }
 
@@ -1928,18 +2200,40 @@ export default function Geoportal() {
         delete payload.cedula_temporal;
         delete payload.nombre_temporal;
 
+        // Clave de idempotencia: el backend omite el alta si ya registró este offline_id
+        if (op === 'create') payload.offline_id = offlineId;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 20000);
         try {
-          const res = await fetch(`${API_URL}/api/gis/predios`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
+          const res = await fetch(
+            op === 'update' ? `${API_URL}/api/gis/predios/${encodeURIComponent(p._predio_id)}` : `${API_URL}/api/gis/predios`,
+            {
+              method: op === 'update' ? 'PUT' : 'POST',
+              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+              body: JSON.stringify(payload),
+              signal: controller.signal
+            }
+          );
+          clearTimeout(timeoutId);
+
+          let isDuplicate = res.status === 409;
+          if (res.ok && !isDuplicate) {
+            const body = await res.clone().json().catch(() => null);
+            isDuplicate = !!(body && (body.duplicate === true || body.duplicado === true));
+          }
+
+          if (res.ok || isDuplicate) {
+            // Éxito o ya registrado previamente (reintento idempotente): eliminar copia local
             await removeOfflinePredio(offlineId);
             synced++;
+          } else {
+            // Timeout/5xx/validación: conservar el registro local para reintentar
+            console.warn(`Predio offline ${offlineId} no sincronizado (HTTP ${res.status}); se conserva localmente.`);
           }
         } catch (e) {
-          console.error("Error sincronizando predio", offlineId, e);
+          clearTimeout(timeoutId);
+          console.error("Error sincronizando predio (se conserva localmente)", offlineId, e);
         }
       }
 
@@ -1955,9 +2249,13 @@ export default function Geoportal() {
       } else if (manual) {
         setToastMsg({ type: 'warning', title: 'Sincronización Incompleta', message: 'No se pudieron subir los predios. Verifica la señal y reintenta.' });
       }
+      if (skippedOtherUser > 0 && manual) {
+        setToastMsg({ type: 'warning', title: 'Predios de otro usuario', message: `${skippedOtherUser} predio(s) pendientes fueron capturados por otro usuario y no se subirán con tu sesión.` });
+      }
     } catch (err) {
       console.error("Error during sync", err);
     } finally {
+      isSyncingRef.current = false;
       setIsSyncing(false);
     }
   };
@@ -1985,6 +2283,7 @@ export default function Geoportal() {
   }, [authToken, refreshOfflineCount]);
 
   const handleDeletePredio = async (id, isOffline = false) => {
+    if (!isOffline && !can('baja_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite eliminar o dar de baja predios.' }); return; }
     const isConfirmed = await confirmDelete(`¿Estás seguro de eliminar el predio?`);
     if (!isConfirmed) return;
 
@@ -2038,7 +2337,7 @@ export default function Geoportal() {
     if (isMapActionActive && mapRef.current) {
       try {
         mapRef.current.closePopup();
-      } catch (err) {}
+      } catch (err) { }
     }
   }, [isMapActionActive]);
 
@@ -2407,6 +2706,7 @@ export default function Geoportal() {
   };
 
   const handleStartEditVerticesOnMap = (coordsText) => {
+    if (!can('editar_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite editar predios.' }); return; }
     if (!coordsText) {
       setToastMsg({ type: 'warning', title: 'Sin coordenadas', message: 'No hay coordenadas en el predio para editar en el mapa.' });
       return;
@@ -2496,6 +2796,432 @@ export default function Geoportal() {
   const handleCancelVertexEditing = () => {
     setIsEditingPredioVertices(false);
     setEditingVerticesPositions([]);
+  };
+
+  // Atajo desde la barra QGIS ("Editar Vértices"): clic en un predio de la BD abre su ficha
+  // en modo edición y arranca directamente el editor de vértices sobre el mapa.
+  // Al pulsar "Aplica y Volver a Ficha" el usuario guarda con el flujo normal (validaciones + historial).
+  const qgisVertexToolActiveRef = useRef(false);
+  const quickVertexEditRef = useRef(null);
+  const handleQuickEditPredioVertices = (feature) => {
+    if (!can('editar_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite editar predios.' }); return; }
+    if (isEditingPredioVertices) {
+      setToastMsg({ type: 'warning', title: 'Edición en curso', message: 'Aplica o cancela la edición de vértices actual antes de elegir otro predio.' });
+      return;
+    }
+    const geom = feature?.geometry;
+    if (!geom || !['Polygon', 'MultiPolygon'].includes(geom.type)) {
+      setToastMsg({ type: 'warning', title: 'Sin geometría', message: 'Este predio no tiene un polígono editable.' });
+      return;
+    }
+    if (geom.type === 'MultiPolygon' && geom.coordinates.length > 1) {
+      setToastMsg({ type: 'warning', title: 'Predio multiparte', message: 'Este predio tiene varias partes; solo se editará la primera.' });
+    }
+    const ring = geom.type === 'Polygon' ? geom.coordinates[0] : geom.coordinates[0][0];
+    const isUtm = !!ring?.[0] && (Math.abs(ring[0][0]) > 180 || Math.abs(ring[0][1]) > 90);
+    const coordsText = (ring || []).map(c => {
+      const utm = isUtm ? c : proj4('EPSG:4326', 'EPSG:32717', [c[0], c[1]]);
+      return `${utm[0].toFixed(2)} ${utm[1].toFixed(2)}`;
+    }).join('\n');
+
+    const p = feature.properties || {};
+    const featId = p.id ?? feature.id ?? p.predio_id;
+    setIsAddingPredio(false);
+    setTempPredioFormData(null);
+    setEditingPredio({
+      id: featId,
+      predio_id: featId,
+      posesionario_id: p.posesionario_id || null,
+      cod_catastral: p.cod_catastral || p.codigo || '',
+      cedula: p.cedula || p.cedula_posesionario || '',
+      nombre_posesionario: p.nombre_posesionario || '',
+      empresa_id: p.empresa_id,
+      proyecto_id: p.proyecto_id,
+      sector: p.sector || '',
+      parroquia: p.parroquia || '',
+      geom_geojson: JSON.stringify(geom, null, 2),
+      isOffline: p.isOffline,
+      offline_id: p.offline_id || featId
+    });
+    editingVerticesUndoRef.current = [];
+    editingVerticesRedoRef.current = [];
+    handleStartEditVerticesOnMap(coordsText);
+  };
+  quickVertexEditRef.current = handleQuickEditPredioVertices;
+
+  // === Control de sesión de edición QGIS: "¿Guardar cambios antes de terminar la edición?" ===
+  // Al iniciar la edición se toma una foto de la capa local; si al terminar difiere, se pregunta
+  // Guardar / Descartar (revierte a la foto) / Cancelar, igual que QGIS.
+  const qgisEditSnapshotRef = useRef(null);
+  useEffect(() => {
+    if (isQgisEditing) {
+      qgisEditSnapshotRef.current = { lines: qgisLinderosLines, texts: qgisTextoFeatures, polygons: qgisPrediosPolygons };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isQgisEditing]);
+
+  const hasUnsavedQgisChanges = () => {
+    const snap = qgisEditSnapshotRef.current;
+    if (!snap) return false;
+    return snap.lines !== qgisLinderosLines || snap.texts !== qgisTextoFeatures || snap.polygons !== qgisPrediosPolygons;
+  };
+
+  // === Persistencia de la capa de TEXTOS en la base de datos (tabla catastro.texto, API /api/textos) ===
+  // dbTextosSyncedRef: dbId -> objeto feature tal como se cargó/sincronizó por última vez.
+  // Un texto se considera modificado si su objeto ya no es el mismo (el editor crea objetos nuevos al editar).
+  const dbTextosSyncedRef = useRef(new globalThis.Map());
+  const textosDbLoadedRef = useRef(false);
+
+  const mapTextoDbToFeature = (f) => {
+    const p = f.properties || {};
+    const [lng, lat] = f.geometry.coordinates;
+    const ang = normalizeTextAngle(p.angulo || 0);
+    return {
+      type: 'Feature',
+      _id: `db_txt_${p.id}`,
+      _dbId: p.id,
+      _layerSource: p.capa_origen || 'BD',
+      _parsedText: p.texto,
+      _parsedAngle: ang,
+      _parsedHeight: 11,
+      _fontScale: p.escala || 1,
+      _fontColor: p.color || '#0f172a',
+      _hideSymbol: p.sin_simbolo,
+      _latLng: [lat, lng],
+      geometry: { type: 'Point', coordinates: [lng, lat] },
+      properties: { ...(p.atributos || {}), texto: p.texto, txtangle: ang }
+    };
+  };
+
+  const fetchTextosDB = async () => {
+    const params = new URLSearchParams();
+    if (activeEmpresa?.id) params.append('empresa_id', activeEmpresa.id);
+    if (activeProyecto?.id) params.append('proyecto_id', activeProyecto.id);
+    const res = await fetch(`${API_URL}/api/textos?${params.toString()}`, { headers: { 'Authorization': `Bearer ${authToken}` } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const mapped = (data.features || []).map(mapTextoDbToFeature);
+    dbTextosSyncedRef.current = new globalThis.Map(mapped.map(t => [t._dbId, t]));
+    textosDbLoadedRef.current = true;
+    return mapped;
+  };
+
+  // Envía solo lo nuevo/modificado/eliminado y devuelve la capa recargada desde la BD
+  const syncTextosDB = async (texts) => {
+    const synced = dbTextosSyncedRef.current;
+    const currentIds = new Set();
+    const upserts = [];
+    for (const t of texts) {
+      if (t._dbId) currentIds.add(t._dbId);
+      if (t._dbId && synced.get(t._dbId) === t) continue; // sin cambios
+      const c = t.geometry?.coordinates;
+      const x = Number(c?.[0]);
+      const y = Number(c?.[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const txt = String(t.properties?.texto ?? t._parsedText ?? '').trim();
+      if (!txt) continue;
+      // eslint-disable-next-line no-unused-vars
+      const { texto, txtangle, ...atributos } = t.properties || {};
+      upserts.push({
+        id: t._dbId || null,
+        texto: txt.slice(0, 500),
+        angulo: normalizeTextAngle(t.properties?.txtangle ?? t._parsedAngle ?? 0),
+        escala: Math.max(0.2, Math.min(5, Number(t._fontScale) || 1)),
+        color: /^#[0-9a-fA-F]{6}$/.test(t._fontColor || '') ? t._fontColor : '#0f172a',
+        sin_simbolo: t._hideSymbol ?? true,
+        capa_origen: t._layerSource ? String(t._layerSource).slice(0, 255) : null,
+        atributos: Object.keys(atributos).length ? atributos : null,
+        x,
+        y,
+        srid: (Math.abs(x) > 180 || Math.abs(y) > 90) ? 32717 : 4326
+      });
+    }
+    const deleted_ids = [...synced.keys()].filter(id => !currentIds.has(id));
+    if (upserts.length === 0 && deleted_ids.length === 0) return texts; // nada que guardar
+
+    const res = await fetch(`${API_URL}/api/textos/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({
+        empresa_id: activeEmpresa?.id || null,
+        proyecto_id: activeProyecto?.id || null,
+        upserts,
+        deleted_ids
+      })
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(typeof j.detail === 'string' ? j.detail : `HTTP ${res.status}`);
+    }
+    return await fetchTextosDB();
+  };
+
+  // Carga de textos desde la BD al abrir el geoportal o cambiar de empresa/proyecto.
+  // Los textos locales aún no subidos (sin _dbId) se conservan para enviarse en el próximo guardado.
+  useEffect(() => {
+    if (!authToken) return;
+    let cancelled = false;
+    fetchTextosDB()
+      .then(mapped => {
+        if (cancelled) return;
+        setQgisTextoFeatures(prev => [...mapped, ...prev.filter(t => !t._dbId)]);
+      })
+      .catch(err => console.warn('No se pudieron cargar los textos desde la base de datos:', err));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken, activeEmpresa?.id, activeProyecto?.id]);
+
+  // overrides: permite guardar valores recién calculados (antes de que React aplique el setState)
+  // Devuelve { dbOk, dbError }: la capa siempre se guarda en el navegador; los textos además en la BD.
+  const saveQgisLocalLayer = async (overrides = {}) => {
+    const lines = overrides.lines ?? qgisLinderosLines;
+    let texts = overrides.texts ?? qgisTextoFeatures;
+    const polygons = overrides.polygons ?? qgisPrediosPolygons;
+    let dbOk = true;
+    let dbError = null;
+    try {
+      const fromDb = await syncTextosDB(texts);
+      if (fromDb && fromDb !== texts) {
+        texts = fromDb;
+        setQgisTextoFeatures(fromDb);
+      }
+    } catch (err) {
+      dbOk = false;
+      dbError = err?.message || String(err);
+      console.error('No se pudieron guardar los textos en la base de datos:', err);
+    }
+    await saveTemporalLayer({
+      id: 'qgis_linderos_local',
+      name: qgisActiveLayerName || 'Linderos',
+      isQgisLayer: true,
+      savedAt: new Date().toISOString(),
+      classifiedData: { polygons, lines, texts },
+      geojson: { type: 'FeatureCollection', features: [...polygons, ...lines, ...texts] }
+    });
+    qgisEditSnapshotRef.current = { lines, texts, polygons };
+    return { dbOk, dbError };
+  };
+
+  const requestSetQgisEditing = async (next) => {
+    if (next && !can('edicion_qgis')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite usar el editor tipo QGIS.' }); return; }
+    if (next || !isQgisEditing || !hasUnsavedQgisChanges()) {
+      setIsQgisEditing(next);
+      return;
+    }
+    const res = await Swal.fire({
+      title: 'Terminar edición',
+      text: '¿Deseas guardar los cambios de la capa local (linderos, textos y polígonos) antes de terminar la edición?',
+      icon: 'question',
+      showDenyButton: true,
+      showCancelButton: true,
+      confirmButtonText: '💾 Guardar',
+      denyButtonText: 'Descartar cambios',
+      cancelButtonText: 'Seguir editando',
+      confirmButtonColor: '#16a34a',
+      denyButtonColor: '#dc2626'
+    });
+    if (res.isConfirmed) {
+      try {
+        const r = await saveQgisLocalLayer();
+        setToastMsg(r.dbOk
+          ? { type: 'success', title: 'Cambios guardados', message: 'Textos guardados en la base de datos; linderos y polígonos en este navegador.' }
+          : { type: 'warning', title: 'Guardado solo en el navegador', message: `Los textos no se pudieron guardar en la base de datos (${r.dbError}). Se reintentará en el próximo guardado.` });
+        setIsQgisEditing(false);
+      } catch (err) {
+        console.error(err);
+        Swal.fire('Error', 'No se pudo guardar localmente. La edición sigue abierta.', 'error');
+      }
+    } else if (res.isDenied) {
+      const snap = qgisEditSnapshotRef.current;
+      if (snap) {
+        setQgisLinderosLines(snap.lines);
+        setQgisTextoFeatures(snap.texts);
+        setQgisPrediosPolygons(snap.polygons);
+      }
+      setToastMsg({ type: 'info', title: 'Cambios descartados', message: 'La capa volvió al estado previo a la edición.' });
+      setIsQgisEditing(false);
+    }
+    // Cancelar: la edición continúa
+  };
+
+  // Subida de Shape de PUNTOS a la capa local "Nombres / Texto" con propiedades de etiqueta tipo QGIS
+  // (Etiquetar con, Rotación, Tamaño, Color, Sin símbolo, Agregar/Reemplazar).
+  const handleUploadTextShapefile = async (file) => {
+    if (!file) return;
+    if (!can('guardar_textos')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite subir textos.' }); return; }
+    const lower = file.name.toLowerCase();
+    let rawGeo;
+    try {
+      const buffer = await file.arrayBuffer();
+      rawGeo = (lower.endsWith('.json') || lower.endsWith('.geojson'))
+        ? JSON.parse(new TextDecoder().decode(buffer))
+        : await parseShapefileZipSafe(buffer);
+    } catch (err) {
+      console.error('Error leyendo shape de textos:', err);
+      Swal.fire('Error', 'No se pudo leer el archivo. Sube un .zip de Shapefile o un GeoJSON.', 'error');
+      return;
+    }
+
+    // Extraer solo puntos (MultiPoint se separa en puntos individuales)
+    const collections = Array.isArray(rawGeo) ? rawGeo : [rawGeo];
+    const pointFeats = [];
+    let nonPoint = 0;
+    collections.forEach(fc => (fc?.features || []).forEach(f => {
+      const g = f?.geometry;
+      if (!g) return;
+      if (g.type === 'Point') pointFeats.push(f);
+      else if (g.type === 'MultiPoint') (g.coordinates || []).forEach(c => pointFeats.push({ ...f, geometry: { type: 'Point', coordinates: c } }));
+      else nonPoint++;
+    }));
+
+    if (pointFeats.length === 0) {
+      Swal.fire('Sin puntos', `El archivo no contiene geometrías de punto${nonPoint ? ` (se encontraron ${nonPoint} líneas/polígonos; súbelos con "Shape (.zip)" de la barra QGIS)` : ''}.`, 'warning');
+      return;
+    }
+
+    const fields = Array.from(new Set(pointFeats.slice(0, 200).flatMap(f => Object.keys(f.properties || {}))));
+    const guess = (keys) => fields.find(fl => keys.includes(fl.toUpperCase())) || fields.find(fl => keys.some(k => fl.toUpperCase().includes(k))) || '';
+    const labelGuess = guess(['TEXT', 'TEXTO', 'STRING', 'NOMBRE', 'NOMBRES', 'LABEL', 'ETIQUETA', 'ROTULO', 'NAME']) || fields[0] || '';
+    const angleGuess = guess(['TXTANGLE', 'ANGLE', 'ROTATION', 'ANGULO', 'ROT']);
+    const opts = (sel, withNone) => (withNone ? `<option value="">— Ninguno (ángulo fijo) —</option>` : '') +
+      fields.map(fl => `<option value="${escapeHtml(fl)}" ${fl === sel ? 'selected' : ''}>${escapeHtml(fl)}</option>`).join('');
+    const sampleOf = (fl) => escapeHtml(String(pointFeats.find(f => f.properties?.[fl] != null)?.properties?.[fl] ?? ''));
+
+    const res = await Swal.fire({
+      title: 'Propiedades de etiquetas',
+      width: 460,
+      html: `
+        <div style="text-align:left;font-size:13px;display:flex;flex-direction:column;gap:10px;">
+          <div style="background:#f1f5f9;border-radius:6px;padding:6px 8px;font-size:12px;color:#475569;">
+            📍 <b>${pointFeats.length}</b> puntos en <b>${escapeHtml(file.name)}</b>${nonPoint ? ` · ${nonPoint} geometrías no puntuales ignoradas` : ''}
+          </div>
+          <label><b>Etiquetar con</b> (campo)
+            <select id="lbl-field" class="swal2-select" style="width:100%;margin:4px 0 0 0;">${opts(labelGuess, false)}</select>
+            <small id="lbl-sample" style="color:#64748b;">Ejemplo: ${sampleOf(labelGuess)}</small>
+          </label>
+          <label><b>Rotación</b> (campo)
+            <select id="lbl-angle-field" class="swal2-select" style="width:100%;margin:4px 0 0 0;">${opts(angleGuess, true)}</select>
+          </label>
+          <div style="display:flex;gap:10px;align-items:flex-end;">
+            <label style="flex:1;">Ángulo fijo (°)
+              <input id="lbl-angle-fixed" type="number" value="0" min="-180" max="180" class="swal2-input" style="width:100%;margin:4px 0 0 0;">
+            </label>
+            <label style="flex:1;">Tamaño (×)
+              <input id="lbl-size" type="number" value="1" min="0.5" max="3" step="0.1" class="swal2-input" style="width:100%;margin:4px 0 0 0;">
+            </label>
+            <label>Color<br>
+              <input id="lbl-color" type="color" value="#0f172a" style="width:46px;height:38px;margin-top:4px;border:none;background:transparent;cursor:pointer;">
+            </label>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input id="lbl-nosymbol" type="checkbox" checked> <b>Sin símbolo</b> (solo etiqueta, sin el punto)
+          </label>
+          <label><b>Modo</b>
+            <select id="lbl-mode" class="swal2-select" style="width:100%;margin:4px 0 0 0;">
+              <option value="append">Agregar a los textos existentes (${qgisTextoFeatures.length})</option>
+              <option value="replace">Reemplazar los textos existentes</option>
+            </select>
+          </label>
+        </div>`,
+      didOpen: () => {
+        const sel = document.getElementById('lbl-field');
+        const sample = document.getElementById('lbl-sample');
+        if (sel && sample) sel.addEventListener('change', () => { sample.textContent = 'Ejemplo: ' + String(pointFeats.find(f => f.properties?.[sel.value] != null)?.properties?.[sel.value] ?? ''); });
+      },
+      showCancelButton: true,
+      confirmButtonText: 'Cargar etiquetas',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#d97706',
+      preConfirm: () => {
+        const labelField = document.getElementById('lbl-field').value;
+        if (!labelField) { Swal.showValidationMessage('Elige el campo con el que etiquetar'); return false; }
+        return {
+          labelField,
+          angleField: document.getElementById('lbl-angle-field').value,
+          angleFixed: parseFloat(document.getElementById('lbl-angle-fixed').value) || 0,
+          sizeScale: Math.max(0.5, Math.min(3, parseFloat(document.getElementById('lbl-size').value) || 1)),
+          color: document.getElementById('lbl-color').value || '#0f172a',
+          hideSymbol: document.getElementById('lbl-nosymbol').checked,
+          mode: document.getElementById('lbl-mode').value
+        };
+      }
+    });
+    if (!res.isConfirmed || !res.value) return;
+    const cfg = res.value;
+
+    const stamp = Date.now();
+    let skipped = 0;
+    const newTexts = [];
+    pointFeats.forEach((f, i) => {
+      const props = f.properties || {};
+      const raw = props[cfg.labelField];
+      const txt = raw == null ? '' : String(raw).trim();
+      if (!txt || ['null', 'undefined'].includes(txt.toLowerCase())) { skipped++; return; }
+      const c = f.geometry.coordinates;
+      if (!Array.isArray(c) || c.length < 2 || !Number.isFinite(Number(c[0])) || !Number.isFinite(Number(c[1]))) { skipped++; return; }
+      const angRaw = cfg.angleField ? parseFloat(props[cfg.angleField]) : cfg.angleFixed;
+      const ang = normalizeTextAngle(Number.isFinite(angRaw) ? angRaw : cfg.angleFixed);
+      newTexts.push({
+        type: 'Feature',
+        _id: `txtshp_${stamp}_${i}`,
+        _layerSource: file.name,
+        _parsedText: txt,
+        _parsedAngle: ang,
+        _parsedHeight: 11,
+        _fontScale: cfg.sizeScale,
+        _fontColor: cfg.color,
+        _hideSymbol: cfg.hideSymbol,
+        geometry: { type: 'Point', coordinates: [Number(c[0]), Number(c[1])] },
+        properties: { ...props, texto: txt, txtangle: ang }
+      });
+    });
+
+    if (newTexts.length === 0) {
+      Swal.fire({ title: 'Sin etiquetas', text: `Ningún punto tiene valor en el campo "${cfg.labelField}".`, icon: 'warning' });
+      return;
+    }
+
+    const mergedTexts = cfg.mode === 'replace' ? newTexts : [...qgisTextoFeatures, ...newTexts];
+    setQgisTextoFeatures(mergedTexts);
+    setShowLocalTexts(true);
+
+    // Guardar de inmediato en el navegador: la importación no se pierde al recargar
+    // y no cuenta como "cambio sin guardar" (no se revierte con "Descartar cambios").
+    let savedOk = true;
+    let dbOk = false;
+    let dbError = null;
+    try {
+      const r = await saveQgisLocalLayer({ texts: mergedTexts });
+      dbOk = r.dbOk;
+      dbError = r.dbError;
+    } catch (err) {
+      savedOk = false;
+      console.error('No se pudo guardar la capa de textos:', err);
+    }
+
+    // Zoom a las etiquetas cargadas (UTM 17S o WGS84)
+    const activeM = mapRef.current || map;
+    if (activeM) {
+      const latlngs = newTexts.slice(0, 2000).map(t => {
+        const [x, y] = t.geometry.coordinates;
+        if (Math.abs(x) > 180 || Math.abs(y) > 90) {
+          const w = proj4('EPSG:32717', 'EPSG:4326', [x, y]);
+          return [w[1], w[0]];
+        }
+        return [y, x];
+      });
+      const b = L.latLngBounds(latlngs);
+      if (b.isValid()) activeM.fitBounds(b, { padding: [60, 60], maxZoom: 18 });
+    }
+
+    const estado = dbOk
+      ? 'Guardadas en la base de datos.'
+      : (savedOk ? `Guardadas solo en este navegador: la base de datos respondió "${dbError}". Se reintentará al pulsar "Guardar".` : 'No se pudieron guardar: usa "Guardar" en la barra QGIS.');
+    setToastMsg({
+      type: dbOk ? 'success' : 'warning',
+      title: dbOk ? 'Etiquetas cargadas y guardadas' : 'Etiquetas cargadas',
+      message: `${newTexts.length} etiquetas desde "${file.name}"${skipped ? ` · ${skipped} puntos sin valor omitidos` : ''}. ${estado} Se ven a partir de zoom 16 (o con "Zoom + (Ver Nombres)").`
+    });
   };
 
   const zoomToVectorLayer = (data) => {
@@ -2783,12 +3509,21 @@ export default function Geoportal() {
       return null;
     }).filter(Boolean);
 
-    if (safePoints.length < 3) {
-      setToastMsg({ type: 'error', title: 'Error', message: 'Un polígono debe tener al menos 3 puntos' });
+    // Si viene vacío (ej. tecla Escape), cancelar limpiamente sin forzar modal vacío
+    if (safePoints.length === 0) {
       setIsDrawingPredio(false);
       setDrawPoints([]);
+      drawPointsUndoRef.current = [];
+      drawPointsRedoRef.current = [];
       setMousePos(null);
-      setIsAddingPredio(true);
+      if (drawPolygonTarget === 'predio_form') {
+        setIsAddingPredio(true);
+      }
+      return;
+    }
+
+    if (safePoints.length < 3) {
+      setToastMsg({ type: 'warning', title: 'Vértices insuficientes', message: 'Un polígono requiere al menos 3 vértices.' });
       return;
     }
 
@@ -2798,10 +3533,80 @@ export default function Geoportal() {
       coordsText += `${utm[0].toFixed(2)} ${utm[1].toFixed(2)}\n`;
     });
 
-    const detected = detectarUbicacionCliente(safePoints);
+    const targetMode = drawPolygonTarget;
     setIsDrawingPredio(false);
     setDrawPoints([]);
+    drawPointsUndoRef.current = [];
+    drawPointsRedoRef.current = [];
     setMousePos(null);
+
+    // 1. Si se inició desde Herramientas -> Polígono
+    if (targetMode === 'free') {
+      const newPolyId = addCompletedDrawing({ type: 'Polygon', positions: safePoints });
+      setDrawingMode('Select');
+      setSelectedFeatureIds([newPolyId]);
+      setToastMsg({
+        type: 'success',
+        title: 'Polígono Creado',
+        message: 'Haz clic o clic derecho sobre el polígono para ver su área, centroide y opciones.'
+      });
+      return;
+    }
+
+    // 2. Si se inició desde la barra QGIS (+ Polígono / Predio)
+    if (targetMode === 'qgis') {
+      const ring = safePoints.map(pt => [pt.lng, pt.lat]);
+      if (ring.length > 0 && (ring[0][0] !== ring[ring.length - 1][0] || ring[0][1] !== ring[ring.length - 1][1])) {
+        ring.push([...ring[0]]);
+      }
+      const qgisFeature = {
+        type: 'Feature',
+        properties: {
+          id: `qgis_poly_${Date.now()}`,
+          nombre: `Polígono #${qgisPrediosPolygons.length + 1}`
+        },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [ring]
+        }
+      };
+
+      Swal.fire({
+        title: 'Polígono Finalizado',
+        text: '¿Cómo deseas guardar el polígono construido?',
+        icon: 'question',
+        showDenyButton: true,
+        showCancelButton: true,
+        confirmButtonText: '💾 Guardar como Predio (BD)',
+        denyButtonText: '📐 Agregar a Capa Local QGIS',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#0284c7',
+        denyButtonColor: '#7c3aed'
+      }).then((res) => {
+        if (res.isConfirmed) {
+          const detected = detectarUbicacionCliente(safePoints);
+          setTempPredioFormData(prev => ({
+            ...prev,
+            geom_text: coordsText,
+            es_utm: true,
+            parroquia: detected ? detected.parroquia : (prev?.parroquia || ''),
+            cod_catastral: detected ? (detected.prefijo_clave + '        ') : (prev?.cod_catastral || '')
+          }));
+          setIsAddingPredio(true);
+        } else if (res.isDenied) {
+          setQgisPrediosPolygons(prev => [...prev, qgisFeature]);
+          setToastMsg({
+            type: 'success',
+            title: 'Agregado a Capa QGIS',
+            message: 'Polígono incorporado al entorno QGIS local para edición o impresión en Atlas.'
+          });
+        }
+      });
+      return;
+    }
+
+    // 3. Flujo estándar: Nuevo Predio Catastral
+    const detected = detectarUbicacionCliente(safePoints);
     setTempPredioFormData(prev => ({
       ...prev,
       geom_text: coordsText,
@@ -2811,6 +3616,365 @@ export default function Geoportal() {
     }));
     setIsAddingPredio(true);
   };
+
+  // Wrapper con historial Undo/Redo para drawPoints (P01, P02...)
+  const cloneDrawPointsList = (pts) =>
+    (Array.isArray(pts) ? pts : []).map(p => {
+      if (!p) return null;
+      if (typeof p.lat === 'number' && typeof p.lng === 'number') return L.latLng(p.lat, p.lng);
+      if (Array.isArray(p) && p.length >= 2) return L.latLng(p[0], p[1]);
+      return null;
+    }).filter(Boolean);
+
+  const updateDrawPointsWithHistory = useCallback((updater) => {
+    setDrawPoints(prev => {
+      const safePrev = cloneDrawPointsList(prev);
+      const rawNext = typeof updater === 'function' ? updater(safePrev) : updater;
+      const safeNext = cloneDrawPointsList(rawNext);
+      const changed =
+        safePrev.length !== safeNext.length ||
+        safePrev.some((pt, idx) => Math.abs(pt.lat - safeNext[idx].lat) > 1e-8 || Math.abs(pt.lng - safeNext[idx].lng) > 1e-8);
+      if (changed) {
+        drawPointsUndoRef.current = [...drawPointsUndoRef.current.slice(-59), safePrev];
+        drawPointsRedoRef.current = [];
+        setHistoryTick(t => t + 1);
+      }
+      return safeNext;
+    });
+  }, []);
+
+  const handleUndoDrawPoint = useCallback(() => {
+    setDrawPoints(prev => {
+      const safePrev = cloneDrawPointsList(prev);
+      if (drawPointsUndoRef.current.length > 0) {
+        const previousSnap = drawPointsUndoRef.current[drawPointsUndoRef.current.length - 1];
+        drawPointsUndoRef.current = drawPointsUndoRef.current.slice(0, -1);
+        drawPointsRedoRef.current = [...drawPointsRedoRef.current.slice(-59), safePrev];
+        setHistoryTick(t => t + 1);
+        return cloneDrawPointsList(previousSnap);
+      }
+      if (safePrev.length > 0) {
+        drawPointsRedoRef.current = [...drawPointsRedoRef.current.slice(-59), safePrev];
+        setHistoryTick(t => t + 1);
+        return safePrev.slice(0, -1);
+      }
+      return safePrev;
+    });
+  }, []);
+
+  const handleRedoDrawPoint = useCallback(() => {
+    if (drawPointsRedoRef.current.length === 0) return;
+    const nextSnap = drawPointsRedoRef.current[drawPointsRedoRef.current.length - 1];
+    drawPointsRedoRef.current = drawPointsRedoRef.current.slice(0, -1);
+    setDrawPoints(prev => {
+      drawPointsUndoRef.current = [...drawPointsUndoRef.current.slice(-59), cloneDrawPointsList(prev)];
+      setHistoryTick(t => t + 1);
+      return cloneDrawPointsList(nextSnap);
+    });
+  }, []);
+
+  const startUnifiedPolygonDrawing = useCallback((target = 'predio') => {
+    drawPointsUndoRef.current = [];
+    drawPointsRedoRef.current = [];
+    setDrawPoints([]);
+    setDrawPolygonTarget(target);
+    setDrawingMode(null);
+    setCurrentFreeDrawing([]);
+    setSelectionContextMenu(null);
+    setEditingFeatureId(null);
+    setIsMeasuring(false);
+    setZoomMode(null);
+    setIsAddingPredio(false);
+    setIsSnapped(false);
+    setMousePos(null);
+    setIsDrawingPredio(true);
+  }, []);
+
+  // Selector de Capas Subidas / Puntos SQL para el Entorno QGIS Local
+  const handleOpenQgisServerLayersPicker = useCallback(async () => {
+    const optionsHtml = [];
+    if (capasAdicionales && capasAdicionales.length > 0) {
+      const items = capasAdicionales.map(c => {
+        const title = c.nombre_visible || c.nombre || c.tabla_db;
+        const badge = c.tipo_capa === 'limite_cantonal' ? ' [Límite Cantonal]' : c.tipo_capa === 'limite_parroquial' ? ' [Límite Parroquial]' : '';
+        return `<option value="capa:${escapeHtml(c.tabla_db)}">${escapeHtml(title)}${badge}</option>`;
+      }).join('');
+      optionsHtml.push(`<optgroup label="1.2 / 1.3 Capas Subidas (Shapefiles)">${items}</optgroup>`);
+    }
+    optionsHtml.push(
+      `<optgroup label="1.1 Capas Generales / SQL">` +
+      `<option value="sql:referencias">📍 Puntos de Ref. (SQL) — Nombres / Posesionarios</option>` +
+      `<option value="base:predios">📐 Predios visibles actuales (máx. 150 polígonos)</option>` +
+      `</optgroup>`
+    );
+
+    const { value: formValues, isConfirmed } = await Swal.fire({
+      title: '📂 Cargar Capa Subida en QGIS',
+      html: `
+        <div style="text-align:left; font-size:13px; color:#334155;">
+          <label style="display:block; font-weight:700; margin-bottom:6px;">Selecciona la capa del Geoportal:</label>
+          <select id="swal-qgis-layer-select" class="swal2-input" style="width:100%; margin:0 0 12px 0; font-size:13px; height:40px;">
+            ${optionsHtml.join('')}
+          </select>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px; color:#475569;">
+            <input type="checkbox" id="swal-qgis-append" checked />
+            Combinar con elementos actuales del lienzo QGIS (no reemplazar)
+          </label>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Cargar en Editor QGIS',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#2563eb',
+      preConfirm: () => {
+        const sel = document.getElementById('swal-qgis-layer-select')?.value;
+        const append = document.getElementById('swal-qgis-append')?.checked;
+        return { sel, append };
+      }
+    });
+
+    if (!isConfirmed || !formValues?.sel) return;
+
+    const { sel, append } = formValues;
+    try {
+      setToastMsg({ type: 'info', title: 'Cargando capa...', message: 'Importando geometrías y etiquetas al editor QGIS...' });
+
+      if (sel === 'sql:referencias') {
+        let sqlGeo = referenciasSqlData;
+        if (!sqlGeo || !sqlGeo.features) {
+          const res = await fetch(`${API_URL}/api/gis/referencias-prediales-sql`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+          });
+          if (!res.ok) throw new Error('No se pudieron obtener los Puntos de Ref. (SQL).');
+          sqlGeo = await res.json();
+          setReferenciasSqlData(sqlGeo);
+        }
+        const rawFeatures = (sqlGeo?.features || []).slice(0, 600);
+        const newTexts = rawFeatures.map((f, idx) => {
+          const p = f.properties || {};
+          const label =
+            p.propietario || p.posesionario || p.nombre_posesionario || p.nombre ||
+            p.titular || p.sitio || p.cod_catastral || p.codigo || `Punto ${idx + 1}`;
+          return {
+            type: 'Feature',
+            geometry: f.geometry,
+            properties: {
+              ...p,
+              id: p.id || `sql_txt_${Date.now()}_${idx}`,
+              texto: String(label).trim(),
+              txtangle: Number(p.txtangle || 0)
+            }
+          };
+        }).filter(f => f.geometry?.type === 'Point' && Array.isArray(f.geometry.coordinates));
+
+        setQgisTextoFeatures(prev => append ? [...prev, ...newTexts] : newTexts);
+        setShowLocalTexts(true);
+        setIsQgisEditing(true);
+        setToastMsg({
+          type: 'success',
+          title: 'Puntos SQL Cargados',
+          message: `${newTexts.length} etiquetas cargadas en QGIS (puedes moverlas, rotarlas u ocultar puntos).`
+        });
+        return;
+      }
+
+      if (sel === 'base:predios') {
+        const sourceFeats = (filteredPrediosGeoJSON?.features || prediosData?.features || []).slice(0, 150);
+        if (sourceFeats.length === 0) {
+          Swal.fire('Sin predios', 'Activa primero la capa de Predios o filtra un sector para importarlos.', 'info');
+          return;
+        }
+        setQgisPrediosPolygons(prev => append ? [...prev, ...sourceFeats] : sourceFeats);
+        setQgisActiveLayerName('Predios Catastrales');
+        setIsQgisEditing(true);
+        setToastMsg({
+          type: 'success',
+          title: 'Predios Importados',
+          message: `${sourceFeats.length} polígonos cargados en el editor QGIS.`
+        });
+        return;
+      }
+
+      if (sel.startsWith('capa:')) {
+        const tabla_db = sel.replace('capa:', '');
+        const capaMeta = capasAdicionales.find(c => c.tabla_db === tabla_db);
+        const layerTitle = capaMeta?.nombre_visible || capaMeta?.nombre || tabla_db;
+        let geojson = geoJsonCacheAdicionales[tabla_db];
+
+        if (!geojson) {
+          const res = await fetch(`${API_URL}/api/gis/capa-adicional/${tabla_db}`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+          });
+          if (!res.ok) throw new Error(`No se pudo descargar la capa "${layerTitle}".`);
+          geojson = await res.json();
+          setGeoJsonCacheAdicionales(prev => ({ ...prev, [tabla_db]: geojson }));
+        }
+
+        const classified = classifyGeoJsonGeometries(geojson, layerTitle);
+        let loadedTexts = classified.texts || [];
+
+        // Si el shapefile es de puntos sin columna txtangle, convertirlos también en etiquetas editables
+        if (loadedTexts.length === 0 && Array.isArray(geojson?.features)) {
+          const pointFeats = geojson.features.filter(f => f.geometry?.type === 'Point');
+          if (pointFeats.length > 0) {
+            loadedTexts = pointFeats.map((f, idx) => {
+              const p = f.properties || {};
+              const lbl = p.texto || p.TEXTO || p.nombre || p.NOMBRE || p.name || p.NAME || p.propietario || p.label || p.codigo || `P${idx + 1}`;
+              return {
+                type: 'Feature',
+                geometry: f.geometry,
+                properties: {
+                  ...p,
+                  id: p.id || `pt_txt_${Date.now()}_${idx}`,
+                  texto: String(lbl).trim(),
+                  txtangle: Number(p.txtangle ?? p.TXTANGLE ?? 0)
+                }
+              };
+            });
+          }
+        }
+
+        if ((classified.polygons?.length || 0) > 0) {
+          setQgisPrediosPolygons(prev => append ? [...prev, ...classified.polygons] : classified.polygons);
+        }
+        if ((classified.lines?.length || 0) > 0) {
+          setQgisLinderosLines(prev => append ? [...prev, ...classified.lines] : classified.lines);
+        }
+        if (loadedTexts.length > 0) {
+          setQgisTextoFeatures(prev => append ? [...prev, ...loadedTexts] : loadedTexts);
+        }
+
+        setQgisActiveLayerName(layerTitle);
+        setIsQgisEditing(true);
+
+        if (mapRef.current && geojson?.features?.length > 0) {
+          try {
+            const bounds = L.geoJSON(geojson).getBounds();
+            if (bounds.isValid()) mapRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 18 });
+          } catch (e) { }
+        }
+
+        setToastMsg({
+          type: 'success',
+          title: `Capa "${layerTitle}" en QGIS`,
+          message: `Cargados: ${classified.polygons?.length || 0} polígonos, ${classified.lines?.length || 0} líneas y ${loadedTexts.length} textos/puntos.`
+        });
+      }
+    } catch (err) {
+      console.error('Error cargando capa en QGIS:', err);
+      Swal.fire({ title: 'Error', text: err.message || 'No se pudo cargar la capa seleccionada.', icon: 'error' });
+    }
+  }, [
+    capasAdicionales,
+    geoJsonCacheAdicionales,
+    referenciasSqlData,
+    filteredPrediosGeoJSON,
+    prediosData,
+    authToken
+  ]);
+
+  // Atajo Global Ctrl+Z (Deshacer) y Ctrl+Y / Ctrl+Shift+Z (Rehacer) para todas las herramientas de dibujo
+  useEffect(() => {
+    const handleGlobalUndoRedo = (e) => {
+      if (e.defaultPrevented) return;
+      const activeTag = document.activeElement?.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag) || document.activeElement?.isContentEditable) return;
+
+      const isUndo = (e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z');
+      const isRedo =
+        ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'));
+
+      if (!isUndo && !isRedo) return;
+
+      // 1. Construcción de Polígono / Predio (P01, P02...): el atajo lo maneja EXCLUSIVAMENTE
+      //    DrawPolygonTool (montado solo cuando isDrawingPredio). Aquí no se procesa para evitar
+      //    que un solo Ctrl+Z elimine dos vértices.
+      if (isDrawingPredio) return;
+
+      // 1b. El fraccionamiento (SplitPolygonTool) gestiona su propio Ctrl+Z de puntos de corte
+      if (isSplittingPredio) return;
+
+      // 2. Edición interactiva de vértices de Predio existente
+      if (isEditingPredioVertices) {
+        if (isUndo && editingVerticesUndoRef.current.length > 0) {
+          e.preventDefault();
+          const prevPos = editingVerticesUndoRef.current[editingVerticesUndoRef.current.length - 1];
+          editingVerticesUndoRef.current = editingVerticesUndoRef.current.slice(0, -1);
+          editingVerticesRedoRef.current = [...editingVerticesRedoRef.current.slice(-39), editingVerticesPositions];
+          setEditingVerticesPositions(prevPos);
+          setHistoryTick(t => t + 1);
+          return;
+        }
+        if (isRedo && editingVerticesRedoRef.current.length > 0) {
+          e.preventDefault();
+          const nextPos = editingVerticesRedoRef.current[editingVerticesRedoRef.current.length - 1];
+          editingVerticesRedoRef.current = editingVerticesRedoRef.current.slice(0, -1);
+          editingVerticesUndoRef.current = [...editingVerticesUndoRef.current.slice(-39), editingVerticesPositions];
+          setEditingVerticesPositions(nextPos);
+          setHistoryTick(t => t + 1);
+          return;
+        }
+      }
+
+      // 3. Trazo en curso en Herramientas (Línea / Polilínea antes de finalizar)
+      if (isUndo && currentFreeDrawing.length > 0) {
+        e.preventDefault();
+        const removedPt = currentFreeDrawing[currentFreeDrawing.length - 1];
+        currentFreeDrawRedoRef.current = [...currentFreeDrawRedoRef.current, removedPt];
+        setCurrentFreeDrawing(prev => prev.slice(0, -1));
+        return;
+      }
+      if (isRedo && drawingMode && currentFreeDrawRedoRef.current.length > 0) {
+        e.preventDefault();
+        const restoredPt = currentFreeDrawRedoRef.current[currentFreeDrawRedoRef.current.length - 1];
+        currentFreeDrawRedoRef.current = currentFreeDrawRedoRef.current.slice(0, -1);
+        setCurrentFreeDrawing(prev => [...prev, restoredPt]);
+        return;
+      }
+
+      // 4. Si el editor QGIS está activo y visible, QgisLinderosEditor maneja su propio historial
+      if (isQgisEditing) return;
+
+      // 5. Historial general de figuras en Herramientas (Puntos, Líneas, Polilíneas, Polígonos, ediciones y borrados)
+      if (isUndo && freeDrawUndoRef.current.length > 0) {
+        e.preventDefault();
+        const prevSnapshot = freeDrawUndoRef.current[freeDrawUndoRef.current.length - 1];
+        freeDrawUndoRef.current = freeDrawUndoRef.current.slice(0, -1);
+        freeDrawRedoRef.current = [...freeDrawRedoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
+        setFreeDrawings(prevSnapshot);
+        setSelectionContextMenu(null);
+        setEditingFeatureId(null);
+        setSelectedFeatureIds(prevIds => prevIds.filter(id => prevSnapshot.some(f => f.id === id)));
+        setHistoryTick(t => t + 1);
+        setToastMsg({ type: 'info', title: '↶ Deshacer (Ctrl+Z)', message: 'Se revirtió la última acción de dibujo.' });
+        return;
+      }
+
+      if (isRedo && freeDrawRedoRef.current.length > 0) {
+        e.preventDefault();
+        const nextSnapshot = freeDrawRedoRef.current[freeDrawRedoRef.current.length - 1];
+        freeDrawRedoRef.current = freeDrawRedoRef.current.slice(0, -1);
+        freeDrawUndoRef.current = [...freeDrawUndoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
+        setFreeDrawings(nextSnapshot);
+        setSelectionContextMenu(null);
+        setHistoryTick(t => t + 1);
+        setToastMsg({ type: 'info', title: '↷ Rehacer (Ctrl+Y)', message: 'Se restauró la acción de dibujo.' });
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalUndoRedo);
+    return () => window.removeEventListener('keydown', handleGlobalUndoRedo);
+  }, [
+    isDrawingPredio,
+    isSplittingPredio,
+    isEditingPredioVertices,
+    editingVerticesPositions,
+    currentFreeDrawing,
+    drawingMode,
+    isQgisEditing,
+    freeDrawings
+  ]);
 
   const handleCaptureGPSVertex = () => {
     if (!navigator.geolocation) {
@@ -2824,7 +3988,7 @@ export default function Geoportal() {
       (pos) => {
         const { latitude, longitude, accuracy } = pos.coords;
         const latlng = L.latLng(latitude, longitude);
-        setDrawPoints(prev => [...prev, latlng]);
+        updateDrawPointsWithHistory(prev => [...prev, latlng]);
         setUserLocation(latlng);
         setUserAccuracy(accuracy);
         if (map) {
@@ -2838,7 +4002,7 @@ export default function Geoportal() {
       },
       (err) => {
         if (userLocation) {
-          setDrawPoints(prev => [...prev, userLocation]);
+          updateDrawPointsWithHistory(prev => [...prev, userLocation]);
           setToastMsg({
             type: 'warning',
             title: `Vértice #${drawPoints.length + 1} Agregado`,
@@ -3214,10 +4378,7 @@ export default function Geoportal() {
           onSubmit={handleSavePredio}
           onCancel={() => { setIsAddingPredio(false); setEditingPredio(null); setTempPredioFormData(null); }}
           onStartDrawing={() => {
-            setIsAddingPredio(false);
-            setIsDrawingPredio(true);
-            setIsSnapped(false);
-            setDrawPoints([]);
+            startUnifiedPolygonDrawing('predio_form');
           }}
           onEditOnMap={handleStartEditVerticesOnMap}
         />
@@ -3244,7 +4405,7 @@ export default function Geoportal() {
         }}>
           <span style={{ color: 'var(--text-main)', fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <MousePointer2 size={16} color="#3b82f6" />
-            Arrastra los puntos azules para ajustar los vértices ({editingVerticesPositions.length} puntos)
+            Arrastra los puntos azules para mover · arrastra un punto medio para insertar · clic derecho para eliminar ({editingVerticesPositions.length} puntos)
           </span>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
@@ -3265,7 +4426,7 @@ export default function Geoportal() {
                 boxShadow: '0 2px 8px rgba(16, 185, 129, 0.4)'
               }}
             >
-              <Check size={14} /> Aplicar y Volver a Ficha
+              <Check size={14} /> Aplicar
             </button>
             <button
               type="button"
@@ -3292,20 +4453,32 @@ export default function Geoportal() {
           top: '20px',
           left: '50%',
           transform: 'translateX(-50%)',
-          zIndex: 1000,
+          zIndex: 1005,
           background: 'var(--bg-panel)',
           backdropFilter: 'blur(12px)',
           padding: '8px 18px',
           borderRadius: '30px',
-          border: '1px solid var(--accent-color)',
+          border: '1.5px solid var(--accent-color)',
           display: 'flex',
           alignItems: 'center',
-          gap: '12px',
-          boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
+          gap: '10px',
+          boxShadow: '0 8px 30px rgba(0,0,0,0.45)',
           maxWidth: '96vw',
           overflowX: 'auto'
         }}>
           <MousePointer2 size={16} color="var(--accent-color)" />
+          <span style={{
+            background: drawPolygonTarget === 'qgis' ? '#ede9fe' : drawPolygonTarget === 'free' ? '#e0f2fe' : '#dcfce7',
+            color: drawPolygonTarget === 'qgis' ? '#6d28d9' : drawPolygonTarget === 'free' ? '#0369a1' : '#15803d',
+            padding: '2px 8px',
+            borderRadius: '999px',
+            fontSize: '11px',
+            fontWeight: 800,
+            whiteSpace: 'nowrap',
+            border: '1px solid rgba(0,0,0,0.08)'
+          }}>
+            {drawPolygonTarget === 'qgis' ? 'QGIS · Polígono' : drawPolygonTarget === 'free' ? 'Dibujo · Polígono' : 'Nuevo Predio'}
+          </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{
               background: drawPoints.length === 0 ? '#f59e0b' : '#0284c7',
@@ -3342,31 +4515,82 @@ export default function Geoportal() {
               boxShadow: '0 2px 8px rgba(16, 185, 129, 0.4)'
             }}
             onClick={handleCaptureGPSVertex}
-            title="Registrar mi ubicación física GPS actual como vértice del predio"
+            title="Registrar mi ubicación física GPS actual como vértice"
           >
             <MapPin size={14} /> Vértice GPS {userAccuracy ? `(±${userAccuracy.toFixed(0)}m)` : ''}
           </button>
 
-          {drawPoints.length > 0 && (
+          <button
+            type="button"
+            disabled={drawPoints.length === 0 && drawPointsUndoRef.current.length === 0}
+            style={{
+              padding: '6px 11px',
+              fontSize: '12px',
+              borderRadius: '20px',
+              background: 'rgba(255, 255, 255, 0.1)',
+              color: 'var(--text-main)',
+              border: '1px solid var(--card-border)',
+              cursor: (drawPoints.length > 0 || drawPointsUndoRef.current.length > 0) ? 'pointer' : 'not-allowed',
+              opacity: (drawPoints.length > 0 || drawPointsUndoRef.current.length > 0) ? 1 : 0.45,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              whiteSpace: 'nowrap'
+            }}
+            onClick={handleUndoDrawPoint}
+            title="Deshacer último vértice o movimiento (Ctrl+Z)"
+          >
+            <RotateCw size={13} style={{ transform: 'scaleX(-1)' }} /> Deshacer
+          </button>
+
+          <button
+            type="button"
+            disabled={drawPointsRedoRef.current.length === 0}
+            style={{
+              padding: '6px 10px',
+              fontSize: '12px',
+              borderRadius: '20px',
+              background: 'rgba(255, 255, 255, 0.1)',
+              color: 'var(--text-main)',
+              border: '1px solid var(--card-border)',
+              cursor: drawPointsRedoRef.current.length > 0 ? 'pointer' : 'not-allowed',
+              opacity: drawPointsRedoRef.current.length > 0 ? 1 : 0.45,
+              display: 'flex',
+              alignItems: 'center',
+              whiteSpace: 'nowrap'
+            }}
+            onClick={handleRedoDrawPoint}
+            title="Rehacer vértice (Ctrl+Y)"
+          >
+            <RotateCw size={13} />
+          </button>
+
+          {drawPolygonTarget === 'predio' && (
             <button
               type="button"
               style={{
-                padding: '6px 12px',
+                padding: '6px 11px',
                 fontSize: '12px',
                 borderRadius: '20px',
-                background: 'rgba(255, 255, 255, 0.1)',
-                color: 'var(--text-main)',
-                border: '1px solid var(--card-border)',
+                background: 'rgba(37, 99, 235, 0.12)',
+                color: 'var(--accent-color)',
+                border: '1px solid rgba(37, 99, 235, 0.3)',
                 cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
+                fontWeight: 700,
                 whiteSpace: 'nowrap'
               }}
-              onClick={() => setDrawPoints(prev => prev.slice(0, -1))}
-              title="Eliminar el último punto colocado"
+              onClick={() => {
+                setIsDrawingPredio(false);
+                setIsSnapped(false);
+                setDrawPoints([]);
+                drawPointsUndoRef.current = [];
+                drawPointsRedoRef.current = [];
+                setMousePos(null);
+                setIsAddingPredio(true);
+              }}
+              title="Ingresar coordenadas UTM manualmente en el formulario"
             >
-              <RotateCw size={13} style={{ transform: 'scaleX(-1)' }} /> Deshacer
+              Ficha Manual
             </button>
           )}
 
@@ -3393,11 +4617,16 @@ export default function Geoportal() {
             className="btn-cancel"
             style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '20px', whiteSpace: 'nowrap' }}
             onClick={() => {
+              const prevTarget = drawPolygonTarget;
               setIsDrawingPredio(false);
               setIsSnapped(false);
               setDrawPoints([]);
+              drawPointsUndoRef.current = [];
+              drawPointsRedoRef.current = [];
               setMousePos(null);
-              setIsAddingPredio(true);
+              if (prevTarget === 'predio_form') {
+                setIsAddingPredio(true);
+              }
             }}
           >
             Cancelar
@@ -3873,21 +5102,17 @@ export default function Geoportal() {
 
           <div className="dock-divider"></div>
 
+          {can('crear_predio') && (<>
           <button
             onClick={() => {
-              setIsAddingPredio(false);
-              setIsDrawingPredio(true);
-              setIsSnapped(false);
-              setDrawPoints([]);
-              setIsMeasuring(false);
-              setZoomMode(null);
+              startUnifiedPolygonDrawing('predio');
               setToastMsg({
                 type: 'info',
                 title: 'Dibujo de Predio Activo',
-                message: 'Haz clic en el mapa para marcar los vértices. Doble clic o Enter para finalizar.'
+                message: 'Haz clic en el mapa para marcar los vértices (Ctrl+Z para deshacer). Doble clic o Enter para finalizar.'
               });
             }}
-            className={`dock-button agregar ${(isAddingPredio || isDrawingPredio) ? 'active' : ''}`}
+            className={`dock-button agregar ${(isAddingPredio || (isDrawingPredio && drawPolygonTarget !== 'free')) ? 'active' : ''}`}
             title="Dibujar predio en el mapa (Doble clic o Enter para finalizar y abrir formulario)"
           >
             <Plus size={18} /> <span className="dock-button-text">Agregar Predio</span>
@@ -3901,9 +5126,11 @@ export default function Geoportal() {
           >
             <MapPin size={18} /> <span className="dock-button-text">Predio GPS</span>
           </button>
+          </>)}
 
           <div className="dock-divider"></div>
 
+          {can('fraccionar_predio') && (<>
           <button
             onClick={handleStartFraccionamiento}
             className={`dock-button fraccionar ${isSplittingPredio ? 'active' : ''}`}
@@ -3911,13 +5138,19 @@ export default function Geoportal() {
           >
             <Scissors size={18} /> <span className="dock-button-text">Fraccionar</span>
           </button>
+          </>)}
 
           <div className="dock-divider"></div>
 
           {/* Boton Lapiz Amarillo: Conmutar Edicion tipo QGIS */}
+          {can('edicion_qgis') && (<>
           <button
             onClick={() => {
               const nextState = !isQgisEditing;
+              if (!nextState) {
+                requestSetQgisEditing(false);
+                return;
+              }
               setIsQgisEditing(nextState);
               if (nextState && qgisPrediosPolygons.length === 0 && qgisLinderosLines.length === 0 && qgisTextoFeatures.length === 0 && temporalLayers.length > 0) {
                 const activeFcs = temporalLayers.filter(l => activeTemporalLayers[l.id] && l.geojson);
@@ -3941,6 +5174,7 @@ export default function Geoportal() {
           >
             <Edit3 size={18} /> <span className="dock-button-text">Edición</span>
           </button>
+          </>)}
 
           <div className="dock-divider"></div>
 
@@ -4016,6 +5250,7 @@ export default function Geoportal() {
         )}
 
         <GeoportalSidebar
+          can={can}
           isSidebarOpen={isSidebarOpen}
           setIsSidebarOpen={setIsSidebarOpen}
           collapsedCategories={collapsedCategories}
@@ -4061,13 +5296,14 @@ export default function Geoportal() {
           referenciasSqlData={referenciasSqlData}
           loadingReferenciasSql={loadingReferenciasSql}
           isQgisEditing={isQgisEditing}
-          setIsQgisEditing={setIsQgisEditing}
+          setIsQgisEditing={requestSetQgisEditing}
           showLocalLinderos={showLocalLinderos}
           setShowLocalLinderos={setShowLocalLinderos}
           showLocalTexts={showLocalTexts}
           setShowLocalTexts={setShowLocalTexts}
           qgisLinderosLines={qgisLinderosLines}
           qgisTextoFeatures={qgisTextoFeatures}
+          onUploadTextShape={handleUploadTextShapefile}
           showLocalLinderosTable={showLocalLinderosTable}
           setShowLocalLinderosTable={setShowLocalLinderosTable}
           predioViewTab={predioViewTab}
@@ -4165,14 +5401,19 @@ export default function Geoportal() {
         {(isQgisEditing || qgisLinderosLines.length > 0 || qgisTextoFeatures.length > 0 || qgisPrediosPolygons.length > 0 || showLocalLinderosTable) && (
           <QgisLinderosEditor
             isEditing={isQgisEditing}
-            onToggleEditing={() => setIsQgisEditing(!isQgisEditing)}
-            onCloseBar={() => setIsQgisEditing(false)}
+            hideFloatingBar={isDrawingPredio}
+            onStartUnifiedPolygonDraw={() => startUnifiedPolygonDrawing('qgis')}
+            onOpenServerLayersPicker={handleOpenQgisServerLayersPicker}
+            onToggleEditing={() => requestSetQgisEditing(!isQgisEditing)}
+            onCloseBar={() => requestSetQgisEditing(false)}
+            onSaveLayer={saveQgisLocalLayer}
             linderosLines={qgisLinderosLines}
             onUpdateLines={setQgisLinderosLines}
             textoFeatures={qgisTextoFeatures}
             onUpdateTexts={setQgisTextoFeatures}
             prediosPolygons={qgisPrediosPolygons}
             onUpdatePredios={setQgisPrediosPolygons}
+            onActiveToolChange={(tool) => { qgisVertexToolActiveRef.current = tool === 'edit_vertex'; }}
             layerName={qgisActiveLayerName}
             showLinderos={showLocalLinderos}
             showTexts={showLocalTexts}
@@ -4307,18 +5548,98 @@ export default function Geoportal() {
                 <Layers size={16} /> <span>Polilínea</span>
               </button>
 
-              {/* Deshabilitar Polígono si ya existe un polígono dibujado */}
+              {/* Polígono unificado con la barra superior de vértices P01, P02... */}
               <button
                 onClick={() => {
-                  if (!freeDrawings.some(d => d.type === 'Polygon')) {
-                    setDrawingMode(drawingMode === 'Polygon' ? null : 'Polygon');
+                  if (isDrawingPredio && drawPolygonTarget === 'free') {
+                    setIsDrawingPredio(false);
+                    setDrawPoints([]);
+                    setMousePos(null);
+                  } else {
+                    startUnifiedPolygonDrawing('free');
                   }
                 }}
-                className={`tool-action-btn ${drawingMode === 'Polygon' ? 'active' : ''}`}
-                disabled={freeDrawings.some(d => d.type === 'Polygon')}
-                title={freeDrawings.some(d => d.type === 'Polygon') ? "Ya has dibujado un polígono. Elimínalo primero para dibujar otro." : ""}
+                className={`tool-action-btn ${(isDrawingPredio && drawPolygonTarget === 'free') || drawingMode === 'Polygon' ? 'active' : ''}`}
+                title="Construir polígono con barra superior unificada (P01, P02..., GPS y Ctrl+Z)"
               >
                 <Hexagon size={16} /> <span>Polígono</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '6px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--card-border)' }}>
+              <button
+                type="button"
+                disabled={freeDrawUndoRef.current.length === 0 && currentFreeDrawing.length === 0}
+                onClick={() => {
+                  if (currentFreeDrawing.length > 0) {
+                    const removedPt = currentFreeDrawing[currentFreeDrawing.length - 1];
+                    currentFreeDrawRedoRef.current = [...currentFreeDrawRedoRef.current, removedPt];
+                    setCurrentFreeDrawing(prev => prev.slice(0, -1));
+                  } else if (freeDrawUndoRef.current.length > 0) {
+                    const prevSnapshot = freeDrawUndoRef.current[freeDrawUndoRef.current.length - 1];
+                    freeDrawUndoRef.current = freeDrawUndoRef.current.slice(0, -1);
+                    freeDrawRedoRef.current = [...freeDrawRedoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
+                    setFreeDrawings(prevSnapshot);
+                    setSelectionContextMenu(null);
+                    setHistoryTick(t => t + 1);
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  padding: '5px 8px',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  borderRadius: '8px',
+                  border: '1px solid var(--card-border)',
+                  background: 'var(--bg-main)',
+                  color: 'var(--text-main)',
+                  cursor: (freeDrawUndoRef.current.length > 0 || currentFreeDrawing.length > 0) ? 'pointer' : 'not-allowed',
+                  opacity: (freeDrawUndoRef.current.length > 0 || currentFreeDrawing.length > 0) ? 1 : 0.45,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '4px'
+                }}
+                title="Deshacer dibujo (Ctrl+Z)"
+              >
+                <RotateCw size={12} style={{ transform: 'scaleX(-1)' }} /> Ctrl+Z
+              </button>
+              <button
+                type="button"
+                disabled={freeDrawRedoRef.current.length === 0 && currentFreeDrawRedoRef.current.length === 0}
+                onClick={() => {
+                  if (drawingMode && currentFreeDrawRedoRef.current.length > 0) {
+                    const restoredPt = currentFreeDrawRedoRef.current[currentFreeDrawRedoRef.current.length - 1];
+                    currentFreeDrawRedoRef.current = currentFreeDrawRedoRef.current.slice(0, -1);
+                    setCurrentFreeDrawing(prev => [...prev, restoredPt]);
+                  } else if (freeDrawRedoRef.current.length > 0) {
+                    const nextSnapshot = freeDrawRedoRef.current[freeDrawRedoRef.current.length - 1];
+                    freeDrawRedoRef.current = freeDrawRedoRef.current.slice(0, -1);
+                    freeDrawUndoRef.current = [...freeDrawUndoRef.current.slice(-59), cloneDrawingsSnapshot(freeDrawings)];
+                    setFreeDrawings(nextSnapshot);
+                    setSelectionContextMenu(null);
+                    setHistoryTick(t => t + 1);
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  padding: '5px 8px',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  borderRadius: '8px',
+                  border: '1px solid var(--card-border)',
+                  background: 'var(--bg-main)',
+                  color: 'var(--text-main)',
+                  cursor: (freeDrawRedoRef.current.length > 0 || currentFreeDrawRedoRef.current.length > 0) ? 'pointer' : 'not-allowed',
+                  opacity: (freeDrawRedoRef.current.length > 0 || currentFreeDrawRedoRef.current.length > 0) ? 1 : 0.45,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '4px'
+                }}
+                title="Rehacer dibujo (Ctrl+Y)"
+              >
+                <RotateCw size={12} /> Ctrl+Y
               </button>
             </div>
 
@@ -4396,7 +5717,9 @@ export default function Geoportal() {
           <DrawPolygonTool
             isDrawing={isDrawingPredio}
             drawPoints={drawPoints}
-            setDrawPoints={setDrawPoints}
+            setDrawPoints={updateDrawPointsWithHistory}
+            onUndoDrawPoint={handleUndoDrawPoint}
+            onRedoDrawPoint={handleRedoDrawPoint}
             setMousePos={setMousePos}
             onFinish={handleFinishDrawing}
             setIsSnapped={setIsSnapped}
@@ -4419,79 +5742,273 @@ export default function Geoportal() {
           />
         )}
 
-        {selectionContextMenu && (
-          <div
-            style={{ position: 'fixed', top: selectionContextMenu.y, left: selectionContextMenu.x, zIndex: 9999, background: '#fff', boxShadow: '0 4px 12px rgba(0,0,0,0.15)', borderRadius: '6px', padding: '5px', minWidth: '200px', border: '1px solid #e2e8f0' }}
-            onMouseLeave={() => setSelectionContextMenu(null)}
-          >
-            <button
-              onClick={() => {
-                const feature = freeDrawings.find(f => f.id === selectedFeatureIds[0]);
-                if (feature) exportFeatureToShapefile(feature);
-                setSelectionContextMenu(null);
-              }}
-              style={{ width: '100%', padding: '8px 12px', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '13px', color: '#16a34a', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', gap: '6px' }}
-              onMouseOver={(e) => e.target.style.background = '#f0fdf4'}
-              onMouseOut={(e) => e.target.style.background = 'transparent'}
-            >
-              📁 Exportar a Shapefile (.zip)
-            </button>
-            <button
-              onClick={() => {
-                const feature = freeDrawings.find(f => f.id === selectedFeatureIds[0]);
-                if (feature) exportFeatureToCAD(feature);
-                setSelectionContextMenu(null);
-              }}
-              style={{ width: '100%', padding: '8px 12px', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '13px', color: '#ea580c', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', gap: '6px' }}
-              onMouseOver={(e) => e.target.style.background = '#fff7ed'}
-              onMouseOut={(e) => e.target.style.background = 'transparent'}
-            >
-              📐 Exportar a CAD (.dxf)
-            </button>
-            <button
-              onClick={() => {
-                const feature = freeDrawings.find(f => f.id === selectedFeatureIds[0]);
-                if (feature) {
-                  proj4.defs("EPSG:32717", "+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs");
-                  let coordsText = '';
-                  let rawCoords = [];
-                  if (feature.positions && feature.positions.length > 0) {
-                    rawCoords = feature.positions.map(p => {
-                      const lat = Array.isArray(p) ? p[0] : (p.lat !== undefined ? p.lat : p[0]);
-                      const lng = Array.isArray(p) ? p[1] : (p.lng !== undefined ? p.lng : p[1]);
-                      return { lat, lng };
-                    });
-                  } else if (feature.geometry && feature.geometry.coordinates) {
-                    const ring = feature.geometry.type === 'Polygon' ? feature.geometry.coordinates[0] : feature.geometry.coordinates;
-                    rawCoords = ring.map(pt => ({ lng: pt[0], lat: pt[1] }));
-                  }
-                  rawCoords.forEach(pt => {
-                    const utm = proj4('EPSG:4326', 'EPSG:32717', [pt.lng, pt.lat]);
-                    coordsText += `${utm[0].toFixed(2)} ${utm[1].toFixed(2)}\n`;
-                  });
+        {selectionContextMenu && (() => {
+          const activeFeature =
+            freeDrawings.find(f => f.id === (selectionContextMenu.featureId || selectedFeatureIds[0])) ||
+            freeDrawings.find(f => f.id === selectedFeatureIds[0]);
+          const stats = activeFeature ? computeFreeFeatureStats(activeFeature) : null;
 
-                  const detected = detectarUbicacionCliente(coordsText);
-                  setTempPredioFormData({
-                    geometry: feature,
-                    latlng: selectionContextMenu.latlng,
-                    geom_text: coordsText,
-                    geom_geojson: coordsText,
-                    es_utm: true,
-                    parroquia: detected ? detected.parroquia : '',
-                    cod_catastral: detected ? (detected.prefijo_clave + '             ') : ''
-                  });
-                  setIsAddingPredio(true);
+          if (!activeFeature || !stats) return null;
+
+          return (
+            <>
+              <div
+                style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'transparent' }}
+                onClick={() => setSelectionContextMenu(null)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
                   setSelectionContextMenu(null);
-                }
-              }}
-              style={{ width: '100%', padding: '8px 12px', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '13px', color: '#0369a1', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '6px' }}
-              onMouseOver={(e) => e.target.style.background = '#e0f2fe'}
-              onMouseOut={(e) => e.target.style.background = 'transparent'}
-            >
-              💾 Guardar en BD (Predio)
-            </button>
-          </div>
-        )}
+                }}
+              />
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  top: selectionContextMenu.y,
+                  left: selectionContextMenu.x,
+                  zIndex: 9999,
+                  background: '#ffffff',
+                  boxShadow: '0 12px 32px rgba(15, 23, 42, 0.22)',
+                  borderRadius: '12px',
+                  padding: '10px',
+                  width: '305px',
+                  maxHeight: '82vh',
+                  overflowY: 'auto',
+                  border: '1px solid #cbd5e1',
+                  fontFamily: 'Inter, system-ui, sans-serif',
+                  color: '#0f172a'
+                }}
+              >
+                {/* Encabezado */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '7px', marginBottom: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{
+                      width: '9px',
+                      height: '9px',
+                      borderRadius: stats.type === 'Point' ? '2px' : '50%',
+                      background: stats.type === 'Point' ? '#16a34a' : stats.type === 'Polygon' ? '#0284c7' : '#f59e0b',
+                      display: 'inline-block'
+                    }} />
+                    <span style={{ fontWeight: 800, fontSize: '12.5px', color: '#0f172a' }}>
+                      {stats.label}
+                    </span>
+                    <span style={{ fontSize: '10px', fontWeight: 700, background: '#f1f5f9', color: '#475569', padding: '1px 5px', borderRadius: '4px' }}>
+                      UTM 17S
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectionContextMenu(null)}
+                    style={{ background: '#f1f5f9', border: 'none', borderRadius: '6px', width: '22px', height: '22px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569' }}
+                    title="Cerrar menú"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {/* Bloque de Coordenadas y Métricas según Geometría */}
+                {stats.type === 'Point' && (
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px 10px', marginBottom: '8px', fontSize: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                      <span style={{ color: '#64748b', fontWeight: 600 }}>Este (X):</span>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a' }}>{stats.x.toFixed(2)} m</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b', fontWeight: 600 }}>Norte (Y):</span>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a' }}>{stats.y.toFixed(2)} m</span>
+                    </div>
+                  </div>
+                )}
+
+                {(stats.type === 'Line' || stats.type === 'Polyline') && (
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px 10px', marginBottom: '8px', fontSize: '11.5px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '6px', marginBottom: '6px', borderBottom: '1px dashed #cbd5e1' }}>
+                      <span style={{ color: '#475569', fontWeight: 700 }}>Longitud Total:</span>
+                      <span style={{ fontWeight: 800, color: '#0284c7' }}>{stats.totalLengthM.toFixed(2)} m</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <div>
+                        <span style={{ color: '#16a34a', fontWeight: 700 }}>● Punto Inicial:</span>
+                        <div style={{ fontFamily: 'monospace', color: '#1e293b', paddingLeft: '12px' }}>
+                          X: {stats.startPt[0].toFixed(2)} | Y: {stats.startPt[1].toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <span style={{ color: '#d97706', fontWeight: 700 }}>● Punto Medio (50%):</span>
+                        <div style={{ fontFamily: 'monospace', color: '#1e293b', paddingLeft: '12px' }}>
+                          X: {stats.midPt[0].toFixed(2)} | Y: {stats.midPt[1].toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <span style={{ color: '#dc2626', fontWeight: 700 }}>● Punto Final:</span>
+                        <div style={{ fontFamily: 'monospace', color: '#1e293b', paddingLeft: '12px' }}>
+                          X: {stats.endPt[0].toFixed(2)} | Y: {stats.endPt[1].toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {stats.utmCoords.length > 2 && (
+                      <div style={{ marginTop: '7px', paddingTop: '6px', borderTop: '1px dashed #cbd5e1' }}>
+                        <button
+                          type="button"
+                          onClick={() => setShowContextVertices(v => !v)}
+                          style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', fontWeight: 700, fontSize: '11px', cursor: 'pointer' }}
+                        >
+                          {showContextVertices ? '▲ Ocultar vértices' : `▼ Ver todos los vértices (${stats.utmCoords.length})`}
+                        </button>
+                        {showContextVertices && (
+                          <div style={{ maxHeight: '110px', overflowY: 'auto', marginTop: '5px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '4px 6px', fontFamily: 'monospace', fontSize: '10.5px' }}>
+                            {stats.utmCoords.map((pt, idx) => (
+                              <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}>
+                                <b style={{ color: '#0284c7' }}>P{String(idx + 1).padStart(2, '0')}</b>
+                                <span>{pt[0].toFixed(2)}, {pt[1].toFixed(2)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {stats.type === 'Polygon' && (
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px 10px', marginBottom: '8px', fontSize: '11.5px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '2px' }}>
+                      <span style={{ color: '#475569', fontWeight: 700 }}>Área ({stats.isOverHalfHa ? 'Hectáreas' : 'm²'}):</span>
+                      <span style={{ fontWeight: 800, fontSize: '13.5px', color: stats.isOverHalfHa ? '#15803d' : '#0284c7' }}>
+                        {stats.primaryAreaText}
+                      </span>
+                    </div>
+                    <div style={{ textAlign: 'right', fontSize: '10.5px', color: '#64748b', marginBottom: '6px' }}>
+                      Equiv.: {stats.secondaryAreaText}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '6px', marginBottom: '6px', borderBottom: '1px dashed #cbd5e1' }}>
+                      <span style={{ color: '#475569', fontWeight: 600 }}>Perímetro:</span>
+                      <span style={{ fontWeight: 700, color: '#0f172a' }}>{stats.perimeterM.toFixed(2)} m</span>
+                    </div>
+                    <div>
+                      <span style={{ color: '#d97706', fontWeight: 700 }}>● Punto Medio (Centroide):</span>
+                      <div style={{ fontFamily: 'monospace', color: '#1e293b', paddingLeft: '12px', marginTop: '2px' }}>
+                        X: {stats.centroidPt[0].toFixed(2)} | Y: {stats.centroidPt[1].toFixed(2)}
+                      </div>
+                    </div>
+
+                    <div style={{ marginTop: '7px', paddingTop: '6px', borderTop: '1px dashed #cbd5e1' }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowContextVertices(v => !v)}
+                        style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', fontWeight: 700, fontSize: '11px', cursor: 'pointer' }}
+                      >
+                        {showContextVertices ? '▲ Ocultar vértices' : `▼ Ver todos los vértices (${stats.utmCoords.length})`}
+                      </button>
+                      {showContextVertices && (
+                        <div style={{ maxHeight: '115px', overflowY: 'auto', marginTop: '5px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '4px 6px', fontFamily: 'monospace', fontSize: '10.5px' }}>
+                          {stats.utmCoords.map((pt, idx) => (
+                            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}>
+                              <b style={{ color: '#0284c7' }}>P{String(idx + 1).padStart(2, '0')}</b>
+                              <span>{pt[0].toFixed(2)}, {pt[1].toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Acciones */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(stats.copyText);
+                      setToastMsg({ type: 'success', title: 'Coordenadas copiadas', message: 'Datos UTM 17S copiados al portapapeles.' });
+                      setSelectionContextMenu(null);
+                    }}
+                    style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#334155', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px' }}
+                    onMouseOver={(e) => { e.currentTarget.style.background = '#f1f5f9'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    📋 Copiar coordenadas (X, Y)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportFeatureToShapefile(activeFeature);
+                      setSelectionContextMenu(null);
+                    }}
+                    style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#16a34a', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px' }}
+                    onMouseOver={(e) => { e.currentTarget.style.background = '#f0fdf4'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    📁 Exportar a Shapefile (.zip)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportFeatureToCAD(activeFeature);
+                      setSelectionContextMenu(null);
+                    }}
+                    style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#ea580c', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px' }}
+                    onMouseOver={(e) => { e.currentTarget.style.background = '#fff7ed'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    📐 Exportar a CAD (.dxf)
+                  </button>
+
+                  {stats.type === 'Polygon' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        let coordsText = '';
+                        stats.utmCoords.forEach(utm => {
+                          coordsText += `${utm[0].toFixed(2)} ${utm[1].toFixed(2)}\n`;
+                        });
+                        const detected = detectarUbicacionCliente(coordsText);
+                        setTempPredioFormData({
+                          geometry: activeFeature,
+                          latlng: selectionContextMenu.latlng,
+                          geom_text: coordsText,
+                          geom_geojson: coordsText,
+                          es_utm: true,
+                          parroquia: detected ? detected.parroquia : '',
+                          cod_catastral: detected ? (detected.prefijo_clave + '             ') : ''
+                        });
+                        setIsAddingPredio(true);
+                        setSelectionContextMenu(null);
+                      }}
+                      style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#0369a1', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px' }}
+                      onMouseOver={(e) => { e.currentTarget.style.background = '#e0f2fe'; }}
+                      onMouseOut={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                    >
+                      💾 Guardar en BD (Predio)
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFreeDrawings(prev => {
+                        pushFreeDrawSnapshot(prev);
+                        return prev.filter(f => f.id !== activeFeature.id);
+                      });
+                      setSelectedFeatureIds(prev => prev.filter(id => id !== activeFeature.id));
+                      setSelectionContextMenu(null);
+                      setToastMsg({ type: 'info', title: 'Figura eliminada', message: 'Puedes restaurarla presionando Ctrl + Z.' });
+                    }}
+                    style={{ width: '100%', padding: '7px 10px', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12.5px', color: '#dc2626', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '7px', borderTop: '1px solid #f1f5f9', marginTop: '3px' }}
+                    onMouseOver={(e) => { e.currentTarget.style.background = '#fef2f2'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    🗑️ Eliminar figura
+                  </button>
+                </div>
+              </div>
+            </>
+          );
+        })()}
 
         <FreeDrawHandler
           drawingMode={drawingMode}
@@ -4506,7 +6023,7 @@ export default function Geoportal() {
         />
 
         {/* Dibujos Libres Completados */}
-        {freeDrawings.map((d, i) => {
+        {freeDrawings.map((d) => {
           // Si está siendo editado, lo ocultamos aquí y lo renderizamos en FeatureEditor
           if (d.id === editingFeatureId) return null;
 
@@ -4520,9 +6037,60 @@ export default function Geoportal() {
             contextmenu: (e) => handleFeatureInteraction.contextmenu(e, d)
           };
 
-          if (d.type === 'Point') return <CircleMarker key={d.id} center={d.positions[0]} radius={isSelected ? 6 : 5} color={color} fillColor={isSelected ? '#cffafe' : '#fff'} fillOpacity={1} weight={2} eventHandlers={handlers} />;
-          if (d.type === 'Line' || d.type === 'Polyline') return <Polyline key={d.id} positions={d.positions} color={color} weight={weight} eventHandlers={handlers} />;
-          if (d.type === 'Polygon') return <Polygon key={d.id} positions={d.positions} color={color} fillColor={color} weight={weight} fillOpacity={isSelected ? 0.4 : 0.2} eventHandlers={handlers} />;
+          const selectedStats = isSelected ? computeFreeFeatureStats(d) : null;
+
+          if (d.type === 'Point') {
+            return (
+              <React.Fragment key={d.id}>
+                {isSelected && (
+                  <Marker
+                    position={d.positions[0]}
+                    interactive={false}
+                    icon={L.divIcon({
+                      className: 'selected-point-frame',
+                      html: '<div style="width:20px;height:20px;border:2.5px solid #16a34a;background:rgba(22,163,74,0.12);border-radius:3px;transform:translate(-50%,-50%);box-shadow:0 0 0 2px rgba(255,255,255,0.85);"></div>',
+                      iconSize: [0, 0]
+                    })}
+                  />
+                )}
+                <CircleMarker
+                  center={d.positions[0]}
+                  radius={isSelected ? 6 : 5}
+                  color={isSelected ? '#0891b2' : color}
+                  fillColor={isSelected ? '#67e8f9' : '#fff'}
+                  fillOpacity={1}
+                  weight={2}
+                  eventHandlers={handlers}
+                />
+              </React.Fragment>
+            );
+          }
+
+          if (d.type === 'Line' || d.type === 'Polyline') {
+            return (
+              <React.Fragment key={d.id}>
+                <Polyline positions={d.positions} color={color} weight={weight} eventHandlers={handlers} />
+                {isSelected && selectedStats && (
+                  <>
+                    <CircleMarker center={selectedStats.startLatLng} radius={5} color="#ffffff" fillColor="#16a34a" fillOpacity={1} weight={2} interactive={false} />
+                    <CircleMarker center={selectedStats.midLatLng} radius={5} color="#ffffff" fillColor="#f59e0b" fillOpacity={1} weight={2} interactive={false} />
+                    <CircleMarker center={selectedStats.endLatLng} radius={5} color="#ffffff" fillColor="#dc2626" fillOpacity={1} weight={2} interactive={false} />
+                  </>
+                )}
+              </React.Fragment>
+            );
+          }
+
+          if (d.type === 'Polygon') {
+            return (
+              <React.Fragment key={d.id}>
+                <Polygon positions={d.positions} color={color} fillColor={color} weight={weight} fillOpacity={isSelected ? 0.35 : 0.2} eventHandlers={handlers} />
+                {isSelected && selectedStats?.centroidLatLng && (
+                  <CircleMarker center={selectedStats.centroidLatLng} radius={5.5} color="#ffffff" fillColor="#f59e0b" fillOpacity={1} weight={2} interactive={false} />
+                )}
+              </React.Fragment>
+            );
+          }
           return null;
         })}
 
@@ -4534,7 +6102,10 @@ export default function Geoportal() {
             <FeatureEditor
               feature={feature}
               onUpdate={(newPositions) => {
-                setFreeDrawings(prev => prev.map(f => f.id === editingFeatureId ? { ...f, positions: newPositions } : f));
+                setFreeDrawings(prev => {
+                  pushFreeDrawSnapshot(prev);
+                  return prev.map(f => f.id === editingFeatureId ? { ...f, positions: newPositions } : f);
+                });
               }}
             />
           );
@@ -4545,7 +6116,10 @@ export default function Geoportal() {
           <PredioVertexEditor
             positions={editingVerticesPositions}
             onUpdate={(newPos) => {
+              editingVerticesUndoRef.current = [...editingVerticesUndoRef.current.slice(-39), editingVerticesPositions];
+              editingVerticesRedoRef.current = [];
               setEditingVerticesPositions(newPos);
+              setHistoryTick(t => t + 1);
             }}
           />
         )}
@@ -4741,15 +6315,24 @@ export default function Geoportal() {
 
                 // Popup bajo demanda (lazy binding): evita 4,524 instancias DOM al montar
                 layer.on('click', (e) => {
+                  // Herramienta QGIS "Editar Vértices": abrir edición de vértices del predio en lugar del popup
+                  if (qgisVertexToolActiveRef.current && quickVertexEditRef.current && !feature.properties.isOffline) {
+                    L.DomEvent.stopPropagation(e);
+                    if (layer.closePopup) {
+                      try { layer.closePopup(); } catch (err) { }
+                    }
+                    quickVertexEditRef.current(feature);
+                    return;
+                  }
                   if (isMapActionActiveRef.current) {
                     if (e.originalEvent && e.originalEvent.stopPropagation) {
                       e.originalEvent.stopPropagation();
                     }
                     if (layer.closePopup) {
-                      try { layer.closePopup(); } catch (err) {}
+                      try { layer.closePopup(); } catch (err) { }
                     }
                     if (mapRef.current) {
-                      try { mapRef.current.closePopup(); } catch (err) {}
+                      try { mapRef.current.closePopup(); } catch (err) { }
                       mapRef.current.fire('click', {
                         latlng: e.latlng,
                         layerPoint: e.layerPoint,
@@ -4815,10 +6398,10 @@ export default function Geoportal() {
                     e.originalEvent.stopPropagation();
                   }
                   if (layer.closePopup) {
-                    try { layer.closePopup(); } catch (err) {}
+                    try { layer.closePopup(); } catch (err) { }
                   }
                   if (mapRef.current) {
-                    try { mapRef.current.closePopup(); } catch (err) {}
+                    try { mapRef.current.closePopup(); } catch (err) { }
                     mapRef.current.fire('click', {
                       latlng: e.latlng,
                       layerPoint: e.layerPoint,
@@ -4865,7 +6448,7 @@ export default function Geoportal() {
             }}
             onEachFeature={(feature, layer) => {
               if (feature.properties) {
-                layer.bindPopup(`Vértice: ${feature.properties.codigo || 'N/A'}`);
+                layer.bindPopup(`Vértice: ${escapeHtml(feature.properties.codigo || 'N/A')}`);
               }
             }}
           />
@@ -4894,20 +6477,26 @@ export default function Geoportal() {
                     📍 Punto de Ref. (SQL Server)
                   </div>
                   <h4 style="margin: 0 0 5px 0; color: #1e293b; font-size: 13.5px; font-weight: 700;">
-                    ${p.cod_catastral || 'Sin Código'}
+                    ${escapeHtml(p.cod_catastral || 'Sin Código')}
                   </h4>
                   <div style="font-size: 12px; color: #334155; line-height: 1.45;">
-                    <div><b>Cédula:</b> ${p.id_titular || 'S/N'}</div>
-                    <div><b>Propietario:</b> ${p.propietario || 'No registrado'}</div>
-                    ${p.nombre_predio ? `<div><b>Predio:</b> ${p.nombre_predio}</div>` : ''}
-                    ${p.sitio ? `<div><b>Sitio:</b> ${p.sitio}</div>` : ''}
+                    <div><b>Cédula:</b> ${escapeHtml(p.id_titular || 'S/N')}</div>
+                    <div><b>Propietario:</b> ${escapeHtml(p.propietario || 'No registrado')}</div>
+                    ${p.nombre_predio ? `<div><b>Predio:</b> ${escapeHtml(p.nombre_predio)}</div>` : ''}
+                    ${p.sitio ? `<div><b>Sitio:</b> ${escapeHtml(p.sitio)}</div>` : ''}
                   </div>
                   <div style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; font-family: monospace;">
-                    UTM 17S: X=${p.rcx} | Y=${p.rcy}
+                    UTM 17S: X=${escapeHtml(p.rcx)} | Y=${escapeHtml(p.rcy)}
                   </div>
                   <button
                     type="button"
-                    onclick="window.usarReferenciaSql('${p.cod_catastral}', '${p.id_titular || ''}', '${(p.propietario || '').replace(/'/g, "\\'")}', '${(p.sitio || '').replace(/'/g, "\\'")}', ${p.rcx}, ${p.rcy})"
+                    data-popup-action="usar-referencia-sql"
+                    data-cod="${escapeHtml(p.cod_catastral)}"
+                    data-titular="${escapeHtml(p.id_titular || '')}"
+                    data-prop="${escapeHtml(p.propietario || '')}"
+                    data-sitio="${escapeHtml(p.sitio || '')}"
+                    data-rcx="${escapeHtml(p.rcx)}"
+                    data-rcy="${escapeHtml(p.rcy)}"
                     style="margin-top: 8px; width: 100%; background: #f59e0b; color: #ffffff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; box-shadow: 0 2px 4px rgba(245,158,11,0.25);"
                   >
                     ⚡ Registrar Predio con esta Clave
@@ -5017,14 +6606,14 @@ export default function Geoportal() {
                     let popupContent = `<div style="font-family: Inter, sans-serif; max-height: 280px; overflow-y: auto; min-width: 220px;">
                       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 8px;">
                         <div>
-                          <h4 style="margin:0; color: #1e293b; font-size:14px; font-weight:700;">${displayName}</h4>
-                          <span style="font-size:10px; color:#64748b;">${capa.nombre_capa}</span>
+                          <h4 style="margin:0; color: #1e293b; font-size:14px; font-weight:700;">${escapeHtml(displayName)}</h4>
+                          <span style="font-size:10px; color:#64748b;">${escapeHtml(capa.nombre_capa)}</span>
                         </div>
                         ${headerBadge}
                       </div>`;
 
                     if (areaText) {
-                      popupContent += `<div style="background:#f8fafc; padding:4px 8px; border-radius:4px; margin-bottom:6px; font-size:12px;"><b>Área:</b> ${areaText}</div>`;
+                      popupContent += `<div style="background:#f8fafc; padding:4px 8px; border-radius:4px; margin-bottom:6px; font-size:12px;"><b>Área:</b> ${escapeHtml(areaText)}</div>`;
                     }
 
                     Object.entries(feature.properties).forEach(([key, value]) => {
@@ -5033,7 +6622,7 @@ export default function Geoportal() {
                         if (displayVal.includes('1899') || displayVal.includes('1900') || displayVal === 'Invalid Date') {
                           displayVal = 'No registrada';
                         }
-                        popupContent += `<p style="margin:0 0 3px 0; font-size: 11px;"><b>${key}:</b> ${displayVal}</p>`;
+                        popupContent += `<p style="margin:0 0 3px 0; font-size: 11px;"><b>${escapeHtml(key)}:</b> ${escapeHtml(displayVal)}</p>`;
                       }
                     });
 
@@ -5044,7 +6633,7 @@ export default function Geoportal() {
                   const handleHighlight = (e) => {
                     if (isMapActionActiveRef.current) {
                       if (mapRef.current) {
-                        try { mapRef.current.closePopup(); } catch (err) {}
+                        try { mapRef.current.closePopup(); } catch (err) { }
                         mapRef.current.fire('click', e);
                       }
                       return;
@@ -5154,14 +6743,14 @@ export default function Geoportal() {
 
                   if (feature.properties) {
                     let popupContent = `<div style="font-family: Inter, sans-serif; max-height: 220px; overflow-y: auto;">
-                      <h4 style="margin:0 0 8px 0; color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">${capa.name}</h4>`;
+                      <h4 style="margin:0 0 8px 0; color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">${escapeHtml(capa.name)}</h4>`;
                     Object.entries(feature.properties).forEach(([key, value]) => {
                       if (key !== 'id' && value !== null && value !== undefined && value !== '') {
                         let displayVal = String(value).trim();
                         if (displayVal.includes('1899') || displayVal.includes('1900') || displayVal === 'Invalid Date') {
                           displayVal = 'No registrada';
                         }
-                        popupContent += `<p style="margin:0 0 4px 0; font-size: 12px;"><b>${key}:</b> ${displayVal}</p>`;
+                        popupContent += `<p style="margin:0 0 4px 0; font-size: 12px;"><b>${escapeHtml(key)}:</b> ${escapeHtml(displayVal)}</p>`;
                       }
                     });
                     popupContent += `</div>`;
@@ -5171,7 +6760,7 @@ export default function Geoportal() {
                   const handleHighlight = (e) => {
                     if (isMapActionActiveRef.current) {
                       if (mapRef.current) {
-                        try { mapRef.current.closePopup(); } catch (err) {}
+                        try { mapRef.current.closePopup(); } catch (err) { }
                         mapRef.current.fire('click', e);
                       }
                       return;
@@ -5237,12 +6826,12 @@ export default function Geoportal() {
               layer.on('click', (e) => {
                 if (isMapActionActiveRef.current) {
                   if (mapRef.current) {
-                    try { mapRef.current.closePopup(); } catch (err) {}
+                    try { mapRef.current.closePopup(); } catch (err) { }
                     mapRef.current.fire('click', e);
                   }
                   return;
                 }
-                layer.bindPopup(`<b>Archivo:</b> ${feature.properties.nombre_archivo}`).openPopup();
+                layer.bindPopup(`<b>Archivo:</b> ${escapeHtml(feature.properties.nombre_archivo)}`).openPopup();
               });
             }}
           />

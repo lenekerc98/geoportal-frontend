@@ -225,8 +225,9 @@ export function classifyGeoJsonGeometries(rawGeoJson) {
  */
 export function createQgisRotatedTextIcon(text, angle = 0, isEditing = false, options = {}) {
   const safeText = String(text || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const fontSize = options.fontSize || 11;
-  const color = options.color || '#0f172a';
+  const fontSize = Number(options.fontSize) || 11;
+  // Solo caracteres válidos en un color CSS (evita romper el atributo style con datos externos)
+  const color = String(options.color || '#0f172a').replace(/[^#a-zA-Z0-9(),.%\s-]/g, '') || '#0f172a';
   const hideSymbol = !!options.hideSymbol;
   const normAngle = normalizeTextAngle(angle);
 

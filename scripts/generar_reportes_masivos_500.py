@@ -18,6 +18,13 @@ import requests
 import json
 from pathlib import Path
 
+# Credenciales por variables de entorno (nunca hardcodeadas en el repositorio)
+CATASTRO_USER = os.environ.get("CATASTRO_USER")
+CATASTRO_PASSWORD = os.environ.get("CATASTRO_PASSWORD")
+if not CATASTRO_USER or not CATASTRO_PASSWORD:
+    print("[ERROR] Define las variables de entorno CATASTRO_USER y CATASTRO_PASSWORD antes de ejecutar este script.")
+    sys.exit(1)
+
 BACKEND_CANDIDATES = [
     "http://127.0.0.1:8000",
     "https://geoportal-backend-43s0.onrender.com"
@@ -43,7 +50,7 @@ def get_auth_token():
         try:
             resp = requests.post(
                 f"{base}/api/token",
-                data={"username": "lcedeno", "password": "lenekerc98"},
+                data={"username": CATASTRO_USER, "password": CATASTRO_PASSWORD},
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=12
             )

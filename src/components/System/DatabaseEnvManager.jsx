@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { escapeHtml } from '../../utils/sanitize';
 import { Database, Server, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck, ArrowRightLeft, Layers, Info, Trash2 } from 'lucide-react';
 import { API_URL } from '../../services/api';
 import { showSuccess, showError } from '../../utils/swal';
@@ -91,7 +92,7 @@ export default function DatabaseEnvManager() {
         html: `
           <div style="text-align: left; font-size: 0.9rem;">
             <p><strong>¡ATENCIÓN! Acción Crítica de Alto Impacto:</strong></p>
-            <p>Esta acción sobreescribirá la base oficial de <strong>PRODUCCIÓN (catastro-db)</strong> (actualmente con <b>${prodData.predios} predios</b>) con todos los datos, predios y geometrías ensayados en la base de <strong>PRUEBAS (catastro-db-test)</strong> (actualmente con <b>${testData.predios} predios</b>).</p>
+            <p>Esta acción sobreescribirá la base oficial de <strong>PRODUCCIÓN (catastro-db)</strong> (actualmente con <b>${escapeHtml(prodData.predios)} predios</b>) con todos los datos, predios y geometrías ensayados en la base de <strong>PRUEBAS (catastro-db-test)</strong> (actualmente con <b>${escapeHtml(testData.predios)} predios</b>).</p>
             <p style="color: #dc2626; font-weight: bold;">Todos los operadores y técnicos municipales verán reflejados estos datos en producción oficial.</p>
             <p style="margin-top: 10px;">Para confirmar esta operación, escribe <b>CONFIRMAR</b> en el siguiente campo:</p>
           </div>
@@ -119,7 +120,7 @@ export default function DatabaseEnvManager() {
         title: '¿Sincronizar Producción hacia Prueba?',
         html: `
           <div style="text-align: left; font-size: 0.9rem;">
-            <p>Esta acción sobreescribirá la base de <strong>PRUEBAS (catastro-db-test)</strong> con una copia idéntica de la base oficial de <strong>PRODUCCIÓN (catastro-db)</strong> (actualmente con <b>${prodData.predios} predios</b>).</p>
+            <p>Esta acción sobreescribirá la base de <strong>PRUEBAS (catastro-db-test)</strong> con una copia idéntica de la base oficial de <strong>PRODUCCIÓN (catastro-db)</strong> (actualmente con <b>${escapeHtml(prodData.predios)} predios</b>).</p>
             <p style="color: #d97706;">Los ensayos o pruebas previas que no se hayan promovido serán reemplazados.</p>
           </div>
         `,
@@ -172,10 +173,10 @@ export default function DatabaseEnvManager() {
           title: 'Sincronización Exitosa',
           html: `
             <div style="text-align: left; font-size: 0.9rem;">
-              <p>${data.message || 'Bases de datos sincronizadas con éxito.'}</p>
+              <p>${escapeHtml(data.message || 'Bases de datos sincronizadas con éxito.')}</p>
               <div style="background: #f8fafc; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; margin-top: 8px;">
-                <div><b>Producción (catastro-db):</b> ${data.predios_prod} predios</div>
-                <div><b>Pruebas (catastro-db-test):</b> ${data.predios_test} predios</div>
+                <div><b>Producción (catastro-db):</b> ${escapeHtml(data.predios_prod)} predios</div>
+                <div><b>Pruebas (catastro-db-test):</b> ${escapeHtml(data.predios_test)} predios</div>
               </div>
             </div>
           `,

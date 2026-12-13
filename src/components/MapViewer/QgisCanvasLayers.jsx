@@ -131,6 +131,7 @@ export function QgisCanvasTextLayer({
       const maxDraw = zoom <= 13 ? 200 : (zoom <= 15 ? 400 : 1200);
       const uniformPx = getZoomScaledFontPx(zoom, curScale || 1.0);
       ctx.font = `600 ${uniformPx}px Inter, -apple-system, sans-serif`;
+      let currentPx = uniformPx;
 
       let drawn = 0;
 
@@ -156,6 +157,13 @@ export function QgisCanvasTextLayer({
               const occKey = (ocx << 16) ^ ocy;
               if (occupied.has(occKey)) continue;
               occupied.add(occKey);
+            }
+
+            // Tamaño individual por etiqueta (propiedad tipo QGIS); solo cambia la fuente si difiere
+            const itemPx = it.sizeScale && it.sizeScale !== 1 ? Math.round(uniformPx * it.sizeScale * 10) / 10 : uniformPx;
+            if (itemPx !== currentPx) {
+              ctx.font = `600 ${itemPx}px Inter, -apple-system, sans-serif`;
+              currentPx = itemPx;
             }
 
             const angleRad = (normalizeTextAngle(it.angle || 0) * Math.PI) / 180;

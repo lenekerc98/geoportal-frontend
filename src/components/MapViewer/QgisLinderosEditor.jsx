@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo, memo, useCallback } from 'react';
+import { escapeHtml } from '../../utils/sanitize';
 import { Marker, Polyline, Polygon, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import proj4 from 'proj4';
 
 import { 
   Edit3, Move, Type, Save, Trash2, Sliders, 
-  Minus, Hexagon, MousePointer2, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2
+  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2
 } from 'lucide-react';
 import { classifyGeoJsonGeometries, createQgisRotatedTextIcon, normalizeTextAngle, parseShapefileZipSafe } from '../../utils/cadMultiGeometryUtils';
 import { QgisCanvasTextLayer, QgisCanvasLinesLayer, getZoomScaledFontPx } from './QgisCanvasLayers';
 import { saveTemporalLayer } from '../../utils/indexedDB';
 import Swal from 'sweetalert2';
+import * as turf from '@turf/turf';
 
 if (!proj4.defs('EPSG:32717')) {
   proj4.defs('EPSG:32717', '+proj=utm +zone=17 +south +datum=WGS84 +units=m +no_defs');
@@ -108,6 +110,7 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
   }, [strokeColor, strokeWidth, strokeType]);
 
   const vertexIcon = useMemo(() => L.divIcon({
+    className: 'qgis-line-vertex',
     html: '<div style="width:10px;height:10px;background:#fff;border:2.5px solid #2563eb;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,0.4);transform:translate(-50%,-50%);cursor:grab;"></div>',
     iconSize: [0, 0]
   }), []);
@@ -130,8 +133,124 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
   );
 });
 
+// Quita el vértice de cierre duplicado de un anillo (en [lat, lng])
+const toOpenRing = (latLngs) => {
+  if (!latLngs || latLngs.length < 2) return latLngs || [];
+  const a = latLngs[0];
+  const b = latLngs[latLngs.length - 1];
+  return (a[0] === b[0] && a[1] === b[1]) ? latLngs.slice(0, -1) : latLngs;
+};
+
+// Editor de vértices para el polígono seleccionado (herramienta "Editar Vértices", estilo QGIS):
+// - Arrastrar un vértice lo mueve.
+// - Arrastrar el punto medio de un lado inserta un vértice nuevo.
+// - Clic derecho sobre un vértice lo elimina (mínimo 3 vértices).
+const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring, onCommit }) {
+  // ring: anillo abierto en [lat, lng]; las marcas se renderizan siempre desde este anillo base
+  // para que Leaflet no pierda el arrastre al re-renderizar.
+  const [preview, setPreview] = useState(null);
+  const [dragMidIdx, setDragMidIdx] = useState(null);
+
+  useEffect(() => {
+    setPreview(null);
+    setDragMidIdx(null);
+  }, [ring]);
+
+  const vertexIcon = useMemo(() => L.divIcon({
+    className: 'qgis-poly-vertex',
+    html: '<div style="width:11px;height:11px;background:#fff;border:2.5px solid #e11d48;box-shadow:0 1px 3px rgba(0,0,0,0.45);transform:translate(-50%,-50%);cursor:grab;"></div>',
+    iconSize: [0, 0]
+  }), []);
+
+  const midIcon = useMemo(() => L.divIcon({
+    className: 'qgis-poly-midpoint',
+    html: '<div style="width:9px;height:9px;background:rgba(225,29,72,0.35);border:1.5px solid #e11d48;border-radius:50%;transform:translate(-50%,-50%);cursor:copy;"></div>',
+    iconSize: [0, 0]
+  }), []);
+
+  const midpoints = useMemo(() => ring.map((p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  }), [ring]);
+
+  const toPair = (e) => {
+    const ll = e.target.getLatLng();
+    return [ll.lat, ll.lng];
+  };
+
+  const shown = preview || ring;
+
+  return (
+    <>
+      <Polygon
+        positions={shown}
+        interactive={false}
+        pathOptions={{ color: '#e11d48', fillColor: '#fb7185', fillOpacity: 0.3, weight: 3, dashArray: '6, 4' }}
+      />
+      {ring.length <= 400 && ring.map((pt, vIdx) => (
+        <Marker
+          key={`poly-v-${vIdx}`}
+          position={pt}
+          draggable={true}
+          icon={vertexIcon}
+          title={`Vértice ${vIdx + 1} — arrastra para mover, clic derecho para eliminar`}
+          eventHandlers={{
+            drag: (e) => {
+              const next = [...ring];
+              next[vIdx] = toPair(e);
+              setPreview(next);
+            },
+            dragend: (e) => {
+              const next = [...ring];
+              next[vIdx] = toPair(e);
+              onCommit(next);
+            },
+            contextmenu: (e) => {
+              L.DomEvent.stopPropagation(e);
+              if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+              if (ring.length <= 3) {
+                Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: 'Un polígono necesita al menos 3 vértices', showConfirmButton: false, timer: 1800 });
+                return;
+              }
+              onCommit(ring.filter((_, i) => i !== vIdx));
+            }
+          }}
+        />
+      ))}
+      {ring.length <= 400 && midpoints.map((mp, mIdx) => (
+        (dragMidIdx === null || dragMidIdx === mIdx) && (
+          <Marker
+            key={`poly-m-${mIdx}`}
+            position={mp}
+            draggable={true}
+            icon={midIcon}
+            title="Arrastra para insertar un vértice"
+            eventHandlers={{
+              dragstart: () => setDragMidIdx(mIdx),
+              drag: (e) => {
+                const next = [...ring];
+                next.splice(mIdx + 1, 0, toPair(e));
+                setPreview(next);
+              },
+              dragend: (e) => {
+                const next = [...ring];
+                next.splice(mIdx + 1, 0, toPair(e));
+                setDragMidIdx(null);
+                onCommit(next);
+              }
+            }}
+          />
+        )
+      ))}
+    </>
+  );
+});
+
 export default function QgisLinderosEditor({
   isEditing = false,
+  hideFloatingBar = false,
+  onStartUnifiedPolygonDraw = null,
+  onOpenServerLayersPicker = null,
   onToggleEditing,
   onCloseBar,
   linderosLines = [],
@@ -140,6 +259,8 @@ export default function QgisLinderosEditor({
   onUpdateTexts,
   prediosPolygons = [],
   onUpdatePredios,
+  onActiveToolChange = null,
+  onSaveLayer = null,
   layerName = "Linderos",
   showLinderos = true,
   showTexts = true,
@@ -150,6 +271,21 @@ export default function QgisLinderosEditor({
   const map = useMap();
   const fileInputRef = useRef(null);
   const barRef = useRef(null);
+  const propsPanelRef = useRef(null);
+  const tablePanelRef = useRef(null);
+
+  // Aislar paneles flotantes de Leaflet: sin esto el mousedown sobre sliders/color/checkbox
+  // arrastra el mapa en vez del control. En Leaflet 1.9 disableClickPropagation no bloquea 'click',
+  // así React sigue recibiendo onChange/onClick.
+  useEffect(() => {
+    [barRef.current, propsPanelRef.current, tablePanelRef.current].forEach(el => {
+      if (el && !el._qgisLeafletIsolated) {
+        L.DomEvent.disableClickPropagation(el);
+        L.DomEvent.disableScrollPropagation(el);
+        el._qgisLeafletIsolated = true;
+      }
+    });
+  });
 
   const [barPos, setBarPos] = useState(null);
   const [activeTool, setActiveTool] = useState('select');
@@ -217,7 +353,7 @@ export default function QgisLinderosEditor({
   }, [linderosLines, textoFeatures, prediosPolygons, onUpdateLines, onUpdateTexts, onUpdatePredios]);
 
   useEffect(() => {
-    if (!isEditing) return;
+    if (!isEditing || hideFloatingBar) return;
     const onKeyDown = (e) => {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -237,7 +373,17 @@ export default function QgisLinderosEditor({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isEditing, handleUndo, handleRedo]);
+  }, [isEditing, hideFloatingBar, handleUndo, handleRedo]);
+
+  // Informar al Geoportal la herramienta activa (p. ej. para editar vértices de predios de la BD)
+  useEffect(() => {
+    if (onActiveToolChange) onActiveToolChange(isEditing && !hideFloatingBar ? activeTool : null);
+  }, [isEditing, hideFloatingBar, activeTool, onActiveToolChange]);
+
+  useEffect(() => {
+    return () => { if (onActiveToolChange) onActiveToolChange(null); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!isEditing) {
@@ -379,7 +525,7 @@ export default function QgisLinderosEditor({
         return;
       }
 
-      if (activeTool === 'select' && selectedElement) {
+      if ((activeTool === 'select' || activeTool === 'edit_vertex') && selectedElement) {
         setSelectedElement(null);
       }
     },
@@ -505,6 +651,40 @@ export default function QgisLinderosEditor({
     }
   }, [linderosLines, onUpdateLines, pushHistory]);
 
+  // Guarda el anillo exterior editado de un polígono local, respetando su CRS original (UTM 32717 o grados)
+  const handlePolygonRingCommit = useCallback((polyIdx, openRingLatLngs) => {
+    const pf = prediosPolygons[polyIdx];
+    if (!pf?.geometry || !onUpdatePredios || !openRingLatLngs || openRingLatLngs.length < 3) return;
+    const isMulti = pf.geometry.type === 'MultiPolygon';
+    const origRing = isMulti ? pf.geometry.coordinates?.[0]?.[0] : pf.geometry.coordinates?.[0];
+    const isUtm = !!origRing?.[0] && (Math.abs(origRing[0][0]) > 180 || Math.abs(origRing[0][1]) > 90);
+    const toCoord = ([lat, lng]) => (isUtm ? proj4('EPSG:4326', 'EPSG:32717', [lng, lat]) : [lng, lat]);
+
+    const ring = openRingLatLngs.map(toCoord);
+    ring.push([...ring[0]]);
+
+    let coordinates;
+    if (isMulti) {
+      const [firstPoly = [], ...restPolys] = pf.geometry.coordinates;
+      coordinates = [[ring, ...firstPoly.slice(1)], ...restPolys];
+    } else {
+      coordinates = [ring, ...pf.geometry.coordinates.slice(1)];
+    }
+
+    pushHistory();
+    const updated = [...prediosPolygons];
+    updated[polyIdx] = { ...pf, _cachedLatLngs: null, geometry: { ...pf.geometry, coordinates } };
+    onUpdatePredios(updated);
+  }, [prediosPolygons, onUpdatePredios, pushHistory]);
+
+  const handleUpdatePolygonName = (polyIdx, newName) => {
+    const pf = prediosPolygons[polyIdx];
+    if (!pf || !onUpdatePredios) return;
+    const updated = [...prediosPolygons];
+    updated[polyIdx] = { ...pf, properties: { ...pf.properties, nombre: newName } };
+    onUpdatePredios(updated);
+  };
+
   const handleUpdateTextAngle = (idx, newAngle) => {
     const normAngle = normalizeTextAngle(newAngle);
     const updated = [...textoFeatures];
@@ -513,6 +693,15 @@ export default function QgisLinderosEditor({
       feat.properties = { ...feat.properties, txtangle: normAngle };
       feat._parsedAngle = normAngle;
       updated[idx] = feat;
+      if (onUpdateTexts) onUpdateTexts(updated);
+    }
+  };
+
+  // Propiedades de etiqueta tipo QGIS: tamaño (_fontScale), color (_fontColor), símbolo (_hideSymbol)
+  const handleUpdateTextStyle = (idx, styleUpdates) => {
+    const updated = [...textoFeatures];
+    if (updated[idx]) {
+      updated[idx] = { ...updated[idx], ...styleUpdates };
       if (onUpdateTexts) onUpdateTexts(updated);
     }
   };
@@ -578,6 +767,19 @@ export default function QgisLinderosEditor({
   };
 
   const handleSaveToIndexedDB = async () => {
+    if (onSaveLayer) {
+      try {
+        const r = await onSaveLayer();
+        if (r && r.dbOk === false) {
+          Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: `Guardado solo en el navegador. Textos no subidos a la BD: ${escapeHtml(r.dbError || 'error')}`, showConfirmButton: false, timer: 4500 });
+        } else {
+          Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Guardado (textos en la base de datos)', showConfirmButton: false, timer: 2000 });
+        }
+      } catch (e) {
+        Swal.fire('Error', 'No se pudo guardar localmente.', 'error');
+      }
+      return;
+    }
     try {
       await saveTemporalLayer({
         id: 'qgis_linderos_local',
@@ -597,13 +799,30 @@ export default function QgisLinderosEditor({
   const preparedPolygons = useMemo(() => {
     if (prediosPolygons.length === 0) return [];
     return prediosPolygons.slice(0, 200).map((pf, idx) => {
-      if (pf._cachedLatLngs) return { key: pf._id || idx, positions: pf._cachedLatLngs };
+      if (pf._cachedLatLngs) return { idx, key: pf._id || idx, positions: pf._cachedLatLngs };
       const ring = pf.geometry?.type === 'Polygon' ? pf.geometry.coordinates[0] : (pf.geometry?.coordinates?.[0]?.[0] || []);
       const pos = ring.map(coordToLatLng);
       pf._cachedLatLngs = pos;
-      return { key: pf._id || idx, positions: pos };
+      return { idx, key: pf._id || idx, positions: pos };
     });
   }, [prediosPolygons]);
+
+  // Polígono seleccionado con la herramienta "Editar Vértices"
+  const selectedPolygonData = useMemo(() => {
+    if (!isEditing || selectedElement?.type !== 'polygon') return null;
+    const prepared = preparedPolygons.find(p => p.idx === selectedElement.index);
+    if (!prepared) return null;
+    const ring = toOpenRing(prepared.positions);
+    let areaM2 = null;
+    try {
+      const closed = [...ring.map(([lat, lng]) => [lng, lat])];
+      closed.push(closed[0]);
+      areaM2 = turf.area(turf.polygon([closed]));
+    } catch { areaM2 = null; }
+    return { idx: selectedElement.index, ring, areaM2 };
+  }, [isEditing, selectedElement, preparedPolygons]);
+
+  const canSelectGeometries = isEditing && (activeTool === 'select' || activeTool === 'edit_vertex');
 
   const allPreparedTexts = useMemo(() => {
     if (!textoFeatures || textoFeatures.length === 0) return [];
@@ -620,7 +839,9 @@ export default function QgisLinderosEditor({
       const angle = tf.properties?.txtangle ?? tf._parsedAngle ?? 0;
       const fontSize = tf._parsedHeight || 11;
       const fontColor = tf._fontColor || (displayText.toUpperCase().includes('POTOSI') ? '#ef4444' : '#0f172a');
-      list.push({ idx: i, key: tf._id || i, latLng, displayText, angle, fontSize, fontColor });
+      const sizeScale = tf._fontScale || 1;
+      const hideSymbol = tf._hideSymbol; // undefined = usar el botón global "Puntos"
+      list.push({ idx: i, key: tf._id || i, latLng, displayText, angle, fontSize, fontColor, sizeScale, hideSymbol });
     }
     return list;
   }, [textoFeatures]);
@@ -676,8 +897,8 @@ export default function QgisLinderosEditor({
         onChange={handleDirectFileUpload} 
       />
 
-      {/* 1. BARRA FLOTANTE COMPACTA (Solo visible con Lápiz Encendido) */}
-      {isEditing && (
+      {/* 1. BARRA FLOTANTE COMPACTA (Solo visible con Lápiz Encendido y sin colisionar con el constructor unificado P01..Pn) */}
+      {isEditing && !hideFloatingBar && (
         <div 
           ref={barRef}
           className="qgis-compact-bar editing-on"
@@ -725,6 +946,17 @@ export default function QgisLinderosEditor({
               <Upload size={12} /> Shape (.zip)
             </button>
 
+            {onOpenServerLayersPicker && (
+              <button
+                onClick={onOpenServerLayersPicker}
+                className="qgis-bar-btn"
+                style={{ color: '#0369a1', borderColor: 'rgba(3, 105, 161, 0.35)', background: 'rgba(14, 165, 233, 0.12)', fontWeight: 600 }}
+                title="Cargar Shapefiles / Capas Adicionales o Puntos ya subidos en el servidor"
+              >
+                📂 Capas Subidas
+              </button>
+            )}
+
             <button
               onClick={() => setShowLinderosTable(!showLinderosTable)}
               className={`qgis-bar-btn ${showLinderosTable ? 'active' : ''}`}
@@ -768,14 +1000,43 @@ export default function QgisLinderosEditor({
             <button onClick={() => { setActiveTool('select'); setDrawBuffer([]); setBaseOrigin(null); }} className={`qgis-bar-btn ${activeTool === 'select' ? 'active' : ''}`}>
               <MousePointer2 size={12} /> Mover
             </button>
+            <button
+              onClick={() => {
+                const next = activeTool === 'edit_vertex' ? 'select' : 'edit_vertex';
+                setActiveTool(next);
+                setDrawBuffer([]);
+                setBaseOrigin(null);
+                if (next === 'edit_vertex') {
+                  Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'Clic en un predio, polígono o línea para editar sus vértices', showConfirmButton: false, timer: 2200 });
+                }
+              }}
+              className={`qgis-bar-btn ${activeTool === 'edit_vertex' ? 'active' : ''}`}
+              title="Editar Vértices: clic en un predio (BD), polígono local o línea; arrastra cualquier vértice, arrastra el punto medio para insertar uno nuevo y usa clic derecho para eliminarlo"
+            >
+              <MousePointerClick size={12} /> Editar Vértices
+            </button>
             <button onClick={() => { setActiveTool(activeTool === 'draw_line' ? 'select' : 'draw_line'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'draw_line' ? 'active' : ''}`}>
               <Minus size={12} /> + Línea
             </button>
             <button onClick={() => { setActiveTool(activeTool === 'add_text' ? 'select' : 'add_text'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'add_text' ? 'active' : ''}`}>
               <Type size={12} /> + Texto
             </button>
-            <button onClick={() => { setActiveTool(activeTool === 'draw_poly' ? 'select' : 'draw_poly'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'draw_poly' ? 'active' : ''}`}>
-              <Hexagon size={12} /> + Polígono
+            <button
+              onClick={() => {
+                if (onStartUnifiedPolygonDraw) {
+                  setDrawBuffer([]);
+                  setActiveTool('select');
+                  onStartUnifiedPolygonDraw();
+                } else {
+                  setActiveTool(activeTool === 'draw_poly' ? 'select' : 'draw_poly');
+                  setDrawBuffer([]);
+                }
+              }}
+              className={`qgis-bar-btn ${activeTool === 'draw_poly' ? 'active' : ''}`}
+              style={onStartUnifiedPolygonDraw ? { color: '#059669', borderColor: 'rgba(5, 150, 105, 0.35)', background: 'rgba(16, 185, 129, 0.1)', fontWeight: 600 } : undefined}
+              title="Construir Polígono / Predio con asistente unificado de vértices P01..Pn"
+            >
+              <Hexagon size={12} /> + Polígono / Predio
             </button>
             <button
               onClick={() => {
@@ -851,8 +1112,30 @@ export default function QgisLinderosEditor({
 
       {/* 3. POLÍGONOS LOCALES */}
       {preparedPolygons.map(p => (
-        <Polygon key={`qp-${p.key}`} positions={p.positions} pathOptions={{ color: '#e11d48', fillColor: '#fda4af', fillOpacity: 0.35, weight: 2.5 }} />
+        selectedPolygonData?.idx === p.idx ? null : (
+          <Polygon
+            key={`qp-${p.key}`}
+            positions={p.positions}
+            pathOptions={{ color: '#e11d48', fillColor: '#fda4af', fillOpacity: 0.35, weight: 2.5 }}
+            eventHandlers={{
+              click: (e) => {
+                if (!canSelectGeometries) return;
+                L.DomEvent.stopPropagation(e);
+                setSelectedElement({ type: 'polygon', index: p.idx });
+                if (activeTool !== 'edit_vertex') setActiveTool('edit_vertex');
+              }
+            }}
+          />
+        )
       ))}
+
+      {/* 3B. VÉRTICES EDITABLES DEL POLÍGONO SELECCIONADO */}
+      {selectedPolygonData && (
+        <SelectedQgisPolygonEditor
+          ring={selectedPolygonData.ring}
+          onCommit={(newRing) => handlePolygonRingCommit(selectedPolygonData.idx, newRing)}
+        />
+      )}
 
       {/* 4A. CAPA CANVAS ULTRA-RÁPIDA PARA TODOS LOS TEXTOS (Cero lag incluso con 14,000+ rótulos) */}
       <QgisCanvasTextLayer
@@ -872,8 +1155,8 @@ export default function QgisLinderosEditor({
           text={t.displayText}
           angle={t.angle}
           showAnchor={isEditing}
-          hideSymbol={hideTextPoints}
-          fontSize={getZoomScaledFontPx(viewState.zoom, textFontScale)}
+          hideSymbol={t.hideSymbol ?? hideTextPoints}
+          fontSize={getZoomScaledFontPx(viewState.zoom, textFontScale * (t.sizeScale || 1))}
           fontColor={t.fontColor}
           isEditing={isEditing}
           onSelect={() => setSelectedElement({ type: 'text', index: t.idx })}
@@ -887,7 +1170,7 @@ export default function QgisLinderosEditor({
         visible={showLinderos}
         isEditing={isEditing}
         selectedLineIdx={selectedElement?.type === 'line' ? selectedElement.index : null}
-        onSelectLine={activeTool === 'select' ? (idx) => setSelectedElement({ type: 'line', index: idx }) : null}
+        onSelectLine={canSelectGeometries ? (idx) => setSelectedElement({ type: 'line', index: idx }) : null}
       />
 
       {/* 5B. NODOS EDITABLES SOLO PARA LA LÍNEA SELECCIONADA ACTUALMENTE */}
@@ -902,6 +1185,7 @@ export default function QgisLinderosEditor({
       {/* 6. POPOVER DE SIMBOLOGÍA */}
       {isEditing && selectedElement && (
         <div
+          ref={propsPanelRef}
           className="qgis-themed-card"
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
@@ -910,7 +1194,7 @@ export default function QgisLinderosEditor({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', paddingBottom: '5px' }}>
             <span style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
               <Sliders size={14} color="#0284c7" />
-              {selectedElement.type === 'text' ? 'Propiedades de Texto' : 'Simbología de Línea'}
+              {selectedElement.type === 'text' ? 'Propiedades de Texto' : selectedElement.type === 'polygon' ? 'Edición de Polígono' : 'Simbología de Línea'}
             </span>
             <button onClick={() => setSelectedElement(null)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }}><X size={14} /></button>
           </div>
@@ -928,8 +1212,58 @@ export default function QgisLinderosEditor({
                 </div>
                 <input type="range" min="-180" max="180" value={textoFeatures[selectedElement.index]?.properties?.txtangle || 0} onChange={e => handleUpdateTextAngle(selectedElement.index, parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#0284c7' }} />
               </div>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
+                  <span>Tamaño:</span>
+                  <span style={{ color: '#0284c7', fontWeight: 700 }}>×{(textoFeatures[selectedElement.index]?._fontScale || 1).toFixed(2)}</span>
+                </div>
+                <input type="range" min="0.5" max="3" step="0.05" value={textoFeatures[selectedElement.index]?._fontScale || 1} onChange={e => handleUpdateTextStyle(selectedElement.index, { _fontScale: parseFloat(e.target.value) })} style={{ width: '100%', accentColor: '#0284c7' }} />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted, #64748b)' }}>
+                  Color:
+                  <input type="color" value={textoFeatures[selectedElement.index]?._fontColor || '#0f172a'} onChange={e => handleUpdateTextStyle(selectedElement.index, { _fontColor: e.target.value })} style={{ width: '32px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }} title="Ocultar el punto (solo etiqueta), como 'Sin símbolos' en QGIS">
+                  <input type="checkbox" checked={textoFeatures[selectedElement.index]?._hideSymbol ?? hideTextPoints} onChange={e => handleUpdateTextStyle(selectedElement.index, { _hideSymbol: e.target.checked })} />
+                  Sin símbolo
+                </label>
+              </div>
               <button onClick={() => { pushHistory(); onUpdateTexts(textoFeatures.filter((_, i) => i !== selectedElement.index)); setSelectedElement(null); }} style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '5px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600, fontSize: '11px' }}>
                 Eliminar Texto
+              </button>
+            </div>
+          )}
+
+          {selectedElement.type === 'polygon' && selectedPolygonData && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>Nombre:</label>
+                <input
+                  type="text"
+                  value={prediosPolygons[selectedPolygonData.idx]?.properties?.nombre || ''}
+                  onChange={e => handleUpdatePolygonName(selectedPolygonData.idx, e.target.value)}
+                  className="input-dynamic"
+                  style={{ width: '100%', padding: '5px 7px', fontSize: '11px' }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted, #64748b)' }}>Vértices:</span>
+                <b>{selectedPolygonData.ring.length}</b>
+              </div>
+              {selectedPolygonData.areaM2 !== null && (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted, #64748b)' }}>Área aprox.:</span>
+                  <b>{selectedPolygonData.areaM2.toLocaleString('es-EC', { maximumFractionDigits: 2 })} m² ({(selectedPolygonData.areaM2 / 10000).toLocaleString('es-EC', { maximumFractionDigits: 4 })} ha)</b>
+                </div>
+              )}
+              <div style={{ color: 'var(--text-muted, #64748b)', fontSize: '10px', lineHeight: 1.4 }}>
+                ▪ Arrastra un vértice para moverlo.<br />
+                ● Arrastra un punto medio para insertar un vértice.<br />
+                Clic derecho sobre un vértice para eliminarlo. Ctrl+Z deshace.
+              </div>
+              <button onClick={() => { pushHistory(); onUpdatePredios(prediosPolygons.filter((_, i) => i !== selectedPolygonData.idx)); setSelectedElement(null); }} style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '5px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600, fontSize: '11px' }}>
+                Eliminar Polígono
               </button>
             </div>
           )}
@@ -964,6 +1298,7 @@ export default function QgisLinderosEditor({
       {/* 7. MODAL TABLA DE ATRIBUTOS: LINDEROS */}
       {showLinderosTable && (
         <div
+          ref={tablePanelRef}
           className="qgis-themed-card"
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}

@@ -3,7 +3,9 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Map, BarChart2, Users, Settings, LogOut, Menu, Moon, Sun, Shield, Building2, FolderGit2, FileText, ChevronDown, ChevronRight, FileSpreadsheet, Layers } from 'lucide-react';
 import { AppContext } from '../../context/AppContext';
 import { API_URL, safeDecodeJwt } from '../../services/api';
+import { checkPermiso } from '../../utils/permisos';
 import SandboxBanner from '../SandboxBanner';
+import { performLogout } from '../../utils/session';
 
 const SystemHealthIndicator = ({ collapsed }) => {
   const [health, setHealth] = useState({ api: 'PENDING', database: 'PENDING', storage: 'PENDING', storage_mode: (import.meta.env.VITE_STORAGE_MODE || 's3').toLowerCase() });
@@ -246,9 +248,9 @@ export default function SidebarLayout() {
     setTheme(prev => prev === 'dark' ? 'light' : 'dark');
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('catastro_token');
-    navigate('/');
+  const handleLogout = async () => {
+    // Limpia token, datos de usuario/empresa, caché de la API y (previa confirmación) predios offline
+    await performLogout();
   };
 
   const hasAccess = (allowedRoles) => {
@@ -263,10 +265,7 @@ export default function SidebarLayout() {
     if (!userRole) return false;
     const roleLower = userRole.toLowerCase();
     if (roleLower === 'superadmin' || roleLower === 'superadministrador') return true;
-    if (userPermisos && userPermisos[permissionKey] !== undefined) {
-      return Boolean(userPermisos[permissionKey]);
-    }
-    return true;
+    return checkPermiso(userPermisos, userRole, permissionKey);
   };
 
   return (

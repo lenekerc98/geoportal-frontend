@@ -377,13 +377,6 @@ export default function ReportePlanimetrico() {
   const [searchParams] = useSearchParams();
   const autoBatch = searchParams.get('batch') === 'true';
 
-  useEffect(() => {
-    const urlToken = searchParams.get('token');
-    if (urlToken) {
-      localStorage.setItem('catastro_token', urlToken);
-    }
-  }, [searchParams]);
-
   // Estados de Impresión Masiva (Batch Print)
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [isBatchPrinting, setIsBatchPrinting] = useState(false);
@@ -486,7 +479,7 @@ export default function ReportePlanimetrico() {
 
     const fetchAllPredios = async () => {
       try {
-        const token = searchParams.get('token') || localStorage.getItem('catastro_token');
+        const token = localStorage.getItem('catastro_token');
         const soloFaltantes = searchParams.get('faltantes') === 'true';
         let url = `${API_URL}/api/gis/codigos-catastrales`;
         if (soloFaltantes) {
@@ -953,7 +946,7 @@ export default function ReportePlanimetrico() {
 
       setDuplexMode(isDuplex);
       setBatchLoading(true);
-      const token = searchParams.get('token') || localStorage.getItem('catastro_token');
+      const token = localStorage.getItem('catastro_token');
       const targetList = allPredios.slice(fromIdx - 1, toIdx);
       const results = new Array(targetList.length);
       const cadCache = {};
@@ -1798,7 +1791,7 @@ export default function ReportePlanimetrico() {
                               return L.marker(latlng, {
                                 icon: L.divIcon({
                                   className: 'cad-text-label',
-                                  html: `<div style="font-size: 8px; font-weight: bold; color: #0f172a; white-space: nowrap; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff; transform: translate(-50%, -50%);">${textVal}</div>`,
+                                  html: `<div style="font-size: 8px; font-weight: bold; color: #0f172a; white-space: nowrap; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff; transform: translate(-50%, -50%);">${escapeHtml(textVal)}</div>`,
                                   iconSize: [0, 0]
                                 })
                               });

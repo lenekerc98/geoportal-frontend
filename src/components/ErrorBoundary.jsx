@@ -1,5 +1,6 @@
 import React from 'react';
 import { API_URL } from '../services/api';
+import { stripSensitiveUrlParams } from '../utils/session';
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -29,7 +30,7 @@ class ErrorBoundary extends React.Component {
         body: JSON.stringify({
           error: `${error?.stack || error?.message || String(error)}\n\nComponent Stack:\n${errorInfo?.componentStack || ''}`,
           user: userDesc,
-          url: window.location.href
+          url: stripSensitiveUrlParams(window.location.href)
         })
       }).catch(() => {});
     } catch(e) {}

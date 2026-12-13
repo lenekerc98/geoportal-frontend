@@ -22,17 +22,11 @@ export default function FreeDrawHandler({ drawingMode, setDrawingMode, currentDr
       } else if (e.key === 'Escape') {
         setCurrentDrawing([]);
         setDrawingMode(null);
-      } else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) {
-        if (currentDrawing.length > 0) {
-          setCurrentDrawing(prev => prev.slice(0, -1));
-        } else {
-          removeLastDrawing();
-        }
       }
     };
     if (drawingMode) window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [drawingMode, currentDrawing, addCompletedDrawing, setCurrentDrawing, setDrawingMode, removeLastDrawing]);
+  }, [drawingMode, currentDrawing, addCompletedDrawing, setCurrentDrawing, setDrawingMode]);
 
   const getSnappedPoint = (latlng) => {
     let snapped = null;

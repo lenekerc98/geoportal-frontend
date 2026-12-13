@@ -3,9 +3,13 @@ import withReactContent from 'sweetalert2-react-content';
 
 const MySwal = withReactContent(Swal);
 
+// Los títulos de SweetAlert2 se renderizan como HTML: los strings se pasan como texto plano (titleText)
+// para evitar XSS con mensajes provenientes del servidor o de archivos subidos.
+const safeTitle = (title) => (typeof title === 'string' ? { titleText: title } : { title });
+
 export const confirmDelete = async (title, text = "Esta acción no se puede deshacer.") => {
   const result = await MySwal.fire({
-    title: title,
+    ...safeTitle(title),
     text: text,
     icon: 'warning',
     showCancelButton: true,
@@ -32,7 +36,7 @@ export const showSuccess = (title, text = "") => {
     showConfirmButton: false,
     timer: 3000,
     timerProgressBar: true,
-    title: title,
+    ...safeTitle(title),
     text: text,
     icon: 'success',
     background: 'var(--bg-panel)',
@@ -47,7 +51,7 @@ export const showError = (title, text = "") => {
     showConfirmButton: false,
     timer: 4000,
     timerProgressBar: true,
-    title: title,
+    ...safeTitle(title),
     text: text,
     icon: 'error',
     background: 'var(--bg-panel)',

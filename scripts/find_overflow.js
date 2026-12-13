@@ -2,11 +2,19 @@ import { spawn } from 'child_process';
 import os from 'os';
 import path from 'path';
 
+// Credenciales por variables de entorno (nunca hardcodeadas en el repositorio)
+const CATASTRO_USER = process.env.CATASTRO_USER;
+const CATASTRO_PASSWORD = process.env.CATASTRO_PASSWORD;
+if (!CATASTRO_USER || !CATASTRO_PASSWORD) {
+  console.error('[ERROR] Define las variables de entorno CATASTRO_USER y CATASTRO_PASSWORD antes de ejecutar este script.');
+  process.exit(1);
+}
+
 async function test() {
   const tokenResp = await fetch('http://127.0.0.1:8000/api/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ username: 'lcedeno', password: 'lenekerc98' })
+    body: new URLSearchParams({ username: CATASTRO_USER, password: CATASTRO_PASSWORD })
   });
   const token = (await tokenResp.json()).access_token;
   const url = 'https://localhost:5173/reporte/planimetrico/codigo/0?batch=true&from=1&to=50&token=' + token;

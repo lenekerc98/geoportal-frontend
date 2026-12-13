@@ -678,6 +678,38 @@
   cursor: move !important;
 }
 
+/* === Cursor tipo flecha al pasar / arrastrar vértices en edición ===
+   Flecha con relieve gris 3D: contorno blanco al pasar, relleno negro al arrastrar, contorno con "+" en puntos medios (insertar).
+   Punto activo (hotspot) en la punta de la flecha (16,14), cursor de 24px. */
+.leaflet-container .leaflet-marker-icon.draggable-predio-vertex,
+.leaflet-container .leaflet-marker-icon.draggable-predio-vertex *,
+.leaflet-container .leaflet-marker-icon.qgis-poly-vertex,
+.leaflet-container .leaflet-marker-icon.qgis-poly-vertex *,
+.leaflet-container .leaflet-marker-icon.qgis-line-vertex,
+.leaflet-container .leaflet-marker-icon.qgis-line-vertex * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 32 32'%3E%3Cg fill='%23d2d2d2' stroke='%23d2d2d2' stroke-width='0.5' stroke-linejoin='round'%3E%3Cpolygon points='1.75,8.13 16.54,24.31 6.31,22.55 1.75,30.82'/%3E%3Cpolygon points='6.75,2.83 21.54,19.01 16.54,24.31 1.75,8.13'/%3E%3Cpolygon points='21.54,19.01 11.31,17.25 6.31,22.55 16.54,24.31'/%3E%3Cpolygon points='11.31,17.25 6.75,25.52 1.75,30.82 6.31,22.55'/%3E%3Cpolygon points='6.75,25.52 6.75,2.83 1.75,8.13 1.75,30.82'/%3E%3C/g%3E%3Cpolygon points='6.75,2.83 21.54,19.01 11.31,17.25 6.75,25.52' fill='%23ffffff' stroke='%23000000' stroke-width='1.9' stroke-linejoin='miter' stroke-miterlimit='6'/%3E%3C/svg%3E") 16 14, pointer !important;
+}
+
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.draggable-predio-vertex,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.draggable-predio-vertex *,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-poly-vertex,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-poly-vertex *,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-line-vertex,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-line-vertex *,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.draggable-predio-midpoint,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.draggable-predio-midpoint *,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-poly-midpoint,
+body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-poly-midpoint * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 32 32'%3E%3Cg fill='%23d2d2d2' stroke='%23d2d2d2' stroke-width='0.5' stroke-linejoin='round'%3E%3Cpolygon points='1.75,8.13 16.54,24.31 6.31,22.55 1.75,30.82'/%3E%3Cpolygon points='6.75,2.83 21.54,19.01 16.54,24.31 1.75,8.13'/%3E%3Cpolygon points='21.54,19.01 11.31,17.25 6.31,22.55 16.54,24.31'/%3E%3Cpolygon points='11.31,17.25 6.75,25.52 1.75,30.82 6.31,22.55'/%3E%3Cpolygon points='6.75,25.52 6.75,2.83 1.75,8.13 1.75,30.82'/%3E%3C/g%3E%3Cpolygon points='6.75,2.83 21.54,19.01 11.31,17.25 6.75,25.52' fill='%23000000' stroke='%23ffffff' stroke-width='1.4' stroke-linejoin='miter' stroke-miterlimit='6'/%3E%3C/svg%3E") 16 14, grabbing !important;
+}
+
+.leaflet-container .leaflet-marker-icon.draggable-predio-midpoint,
+.leaflet-container .leaflet-marker-icon.draggable-predio-midpoint *,
+.leaflet-container .leaflet-marker-icon.qgis-poly-midpoint,
+.leaflet-container .leaflet-marker-icon.qgis-poly-midpoint * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 32 32'%3E%3Cg fill='%23d2d2d2' stroke='%23d2d2d2' stroke-width='0.5' stroke-linejoin='round'%3E%3Cpolygon points='1.75,8.13 16.54,24.31 6.31,22.55 1.75,30.82'/%3E%3Cpolygon points='6.75,2.83 21.54,19.01 16.54,24.31 1.75,8.13'/%3E%3Cpolygon points='21.54,19.01 11.31,17.25 6.31,22.55 16.54,24.31'/%3E%3Cpolygon points='11.31,17.25 6.75,25.52 1.75,30.82 6.31,22.55'/%3E%3Cpolygon points='6.75,25.52 6.75,2.83 1.75,8.13 1.75,30.82'/%3E%3C/g%3E%3Cpolygon points='6.75,2.83 21.54,19.01 11.31,17.25 6.75,25.52' fill='%23ffffff' stroke='%23000000' stroke-width='1.9' stroke-linejoin='miter' stroke-miterlimit='6'/%3E%3Cpath d='M23 26.5h7M26.5 23v7' stroke='%23ffffff' stroke-width='3.6' stroke-linecap='round'/%3E%3Cpath d='M23 26.5h7M26.5 23v7' stroke='%23000000' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") 16 14, copy !important;
+}
+
 .qgis-edit-cursor-select .qgis-text-label-wrapper,
 .qgis-edit-cursor-select .leaflet-marker-draggable {
   cursor: grab !important;

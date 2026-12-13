@@ -120,7 +120,7 @@ export default function SplitCoordinatesFloatingWindow({
         const vx = parseFloat(vertices[i].x);
         const vy = parseFloat(vertices[i].y);
         if (isNaN(vx) || isNaN(vy)) {
-          Swal.fire('Coordenadas incompletas', `El punto ${vertices[i].label} tiene valores inválidos.`, 'warning');
+          Swal.fire({ title: 'Coordenadas incompletas', text: `El punto ${vertices[i].label} tiene valores inválidos.`, icon: 'warning' });
           return;
         }
         parsedPoints.push({ x: vx, y: vy });
@@ -167,7 +167,7 @@ export default function SplitCoordinatesFloatingWindow({
       }
     } catch (projErr) {
       console.error(projErr);
-      Swal.fire('Error de Proyección', 'Error al transformar coordenadas UTM: ' + projErr.message, 'error');
+      Swal.fire({ title: 'Error de Proyección', text: 'Error al transformar coordenadas UTM: ' + projErr.message, icon: 'error' });
       return;
     }
 

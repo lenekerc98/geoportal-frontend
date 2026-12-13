@@ -5,6 +5,10 @@ import SidebarLayout from './components/Layout/SidebarLayout';
 import { AppProvider } from './context/AppContext';
 import ErrorBoundary from './components/ErrorBoundary';
 import { API_URL } from './services/api';
+import { consumeHeadlessUrlToken, stripSensitiveUrlParams } from './utils/session';
+
+// `?token=` solo se acepta en modo impresión headless y se retira de la URL antes de montar el router
+consumeHeadlessUrlToken();
 
 // Code-splitting diferido de páginas para carga ultrarrápida y menor consumo de memoria
 const Geoportal = lazy(() => import('./pages/Geoportal/Geoportal'));
@@ -37,7 +41,7 @@ const reportErrorToBackend = async (errorMsg) => {
       body: JSON.stringify({
         error: String(errorMsg),
         user: userDesc,
-        url: window.location.href
+        url: stripSensitiveUrlParams(window.location.href)
       })
     });
   } catch (err) {
@@ -46,15 +50,7 @@ const reportErrorToBackend = async (errorMsg) => {
 };
 
 const ProtectedRoute = ({ children }) => {
-  // Permitir token vía query param (ej. para automatización o generación headless)
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get('token');
-    if (urlToken) {
-      localStorage.setItem('catastro_token', urlToken);
-    }
-  } catch (e) {}
-
+  // El token por URL (?token=) se procesa una sola vez en consumeHeadlessUrlToken() (solo modo headless)
   const token = localStorage.getItem('catastro_token');
   if (!token) {
     return <Navigate to="/" replace />;

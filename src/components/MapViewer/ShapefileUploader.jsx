@@ -7,6 +7,7 @@ import {
 import { MapContainer, TileLayer, Polygon, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { API_URL } from '../../services/api';
+import { stripSensitiveUrlParams } from '../../utils/session';
 
 import * as XLSX from 'xlsx';
 import shpwrite from '@mapbox/shp-write';
@@ -840,7 +841,7 @@ export default function ShapefileUploader({ onClose, onSuccess, authToken, user,
         body: JSON.stringify({
           error: `Falla en importación de ${fileType} (${file?.name || 'archivo'}): ${rawDetail}`,
           user: `${user?.username || user?.nombre || 'Usuario'} (ID: ${user?.id || user?.id_usuario || 'N/A'})`,
-          url: window.location.href
+          url: stripSensitiveUrlParams(window.location.href)
         })
       }).catch(err => console.error("Error reportando a soporte:", err));
 

@@ -184,7 +184,7 @@ export default function SplitPredioModal({
       }
     } catch (err) {
       console.error(err);
-      Swal.fire('Error', 'No se pudo completar el fraccionamiento: ' + err.message, 'error');
+      Swal.fire({ title: 'Error', text: 'No se pudo completar el fraccionamiento: ' + err.message, icon: 'error' });
     } finally {
       setIsSubmitting(false);
     }

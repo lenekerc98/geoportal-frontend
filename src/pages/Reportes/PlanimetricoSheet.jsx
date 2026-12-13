@@ -602,8 +602,8 @@ export default function PlanimetricoSheet({
                       <Marker position={center} icon={L.divIcon({
                         className: 'center-predio-info',
                         html: `<div style="position: absolute; transform: translate(-50%, -50%) rotate(${textAngleOffset}deg); text-align: center; font-size: 8px; line-height: 1.3; font-weight: bold; color: black; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff, 1px -1px 0 #fff, -1px -1px 0 #fff, 0px 0px 4px #fff; white-space: nowrap;">
-                          <div>POSESIONARIO: ${predio?.nombre_posesionario || 'SIN NOMBRE'}</div>
-                          <div>C.C.: ${predio?.cedula || 'S/D'} | CÓDIGO: ${predio?.codigo || predio?.cod_catastral || 'S/D'}</div>
+                          <div>POSESIONARIO: ${escapeHtml(predio?.nombre_posesionario || 'SIN NOMBRE')}</div>
+                          <div>C.C.: ${escapeHtml(predio?.cedula || 'S/D')} | CÓDIGO: ${escapeHtml(predio?.codigo || predio?.cod_catastral || 'S/D')}</div>
                           <div>ÁREA: ${predio?.area_ha ? predio.area_ha.toFixed(4) : '0.0000'} Ha</div>
                         </div>`,
                         iconSize: [0, 0],
@@ -775,7 +775,7 @@ export default function PlanimetricoSheet({
                                 return L.marker(latlng, {
                                   icon: L.divIcon({
                                     className: 'cad-text-label',
-                                    html: `<div style="font-size: 7px; font-weight: bold; color: #475569; white-space: nowrap; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff; transform: translate(-50%, -50%);">${textVal}</div>`,
+                                    html: `<div style="font-size: 7px; font-weight: bold; color: #475569; white-space: nowrap; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff; transform: translate(-50%, -50%);">${escapeHtml(textVal)}</div>`,
                                     iconSize: [0, 0]
                                   })
                                 });

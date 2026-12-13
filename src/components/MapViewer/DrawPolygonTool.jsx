@@ -158,7 +158,7 @@ const createSegmentMeasureIcon = (distMeters, angle = 0, strokeColor = '#0284c7'
   });
 };
 
-export default function DrawPolygonTool({ isDrawing, drawPoints, setDrawPoints, setMousePos, onFinish, setIsSnapped }) {
+export default function DrawPolygonTool({ isDrawing, drawPoints, setDrawPoints, setMousePos, onFinish, setIsSnapped, onUndoDrawPoint, onRedoDrawPoint }) {
   const [snappedLatLng, setSnappedLatLng] = useState(null);
   const [localMousePos, setLocalMousePos] = useState(null);
   const [cachedSnapPoints, setCachedSnapPoints] = useState([]);
@@ -562,6 +562,10 @@ export default function DrawPolygonTool({ isDrawing, drawPoints, setDrawPoints, 
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (!isDrawing) return;
+      // Ctrl+Z / Ctrl+Y dentro de campos de texto conservan su comportamiento nativo
+      const activeTag = document.activeElement?.tagName;
+      const isTypingField = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag) || document.activeElement?.isContentEditable;
+      if (isTypingField && (e.ctrlKey || e.metaKey)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (setIsSnapped) setIsSnapped(false);
@@ -582,17 +586,31 @@ export default function DrawPolygonTool({ isDrawing, drawPoints, setDrawPoints, 
             color: '#0f172a'
           });
         }
-      } else if (e.ctrlKey && (e.key === 'z' || e.key === 'Z')) {
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
-        setDrawPoints(prev => {
-          const safePrev = Array.isArray(prev) ? prev.map(normalizeLatLng).filter(Boolean) : [];
-          return safePrev.length > 0 ? safePrev.slice(0, -1) : [];
-        });
+        e.stopPropagation();
+        if (onUndoDrawPoint) {
+          onUndoDrawPoint();
+        } else {
+          setDrawPoints(prev => {
+            const safePrev = Array.isArray(prev) ? prev.map(normalizeLatLng).filter(Boolean) : [];
+            return safePrev.length > 0 ? safePrev.slice(0, -1) : [];
+          });
+        }
+      } else if (
+        ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (onRedoDrawPoint) {
+          onRedoDrawPoint();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isDrawing, safeDrawPoints, onFinish, setIsSnapped, setDrawPoints]);
+  }, [isDrawing, safeDrawPoints, onFinish, setIsSnapped, setDrawPoints, onUndoDrawPoint, onRedoDrawPoint]);
 
   if (!isDrawing) return null;
 

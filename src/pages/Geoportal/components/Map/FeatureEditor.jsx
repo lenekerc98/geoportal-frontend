@@ -89,6 +89,48 @@ export const PredioVertexEditor = ({ positions, onUpdate }) => {
     onUpdate(updated);
   };
 
+  // Eliminar vértice (clic derecho / pulsación larga). Mínimo 3 vértices.
+  const handleDeleteVertex = (idx, e) => {
+    if (e) {
+      L.DomEvent.stopPropagation(e);
+      if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+    }
+    const base = positions;
+    if (base.length <= 3) return;
+    onUpdate(base.filter((_, i) => i !== idx));
+  };
+
+  // Insertar vértice arrastrando el punto medio de un lado
+  const handleMidDrag = (afterIdx, e) => {
+    const ll = e.target.getLatLng();
+    const preview = [...positions];
+    preview.splice(afterIdx + 1, 0, { lat: ll.lat, lng: ll.lng });
+    if (polygonRef.current) {
+      polygonRef.current.setLatLngs(preview.map(p => [p.lat, p.lng]));
+    }
+  };
+
+  const handleMidDragEnd = (afterIdx, e) => {
+    if (map && map.dragging) map.dragging.enable();
+    const ll = e.target.getLatLng();
+    const updated = [...positions];
+    updated.splice(afterIdx + 1, 0, { lat: ll.lat, lng: ll.lng });
+    currentPositionsRef.current = updated;
+    onUpdate(updated);
+  };
+
+  const midpoints = positions.map((p, i) => {
+    const q = positions[(i + 1) % positions.length];
+    return { lat: (p.lat + q.lat) / 2, lng: (p.lng + q.lng) / 2 };
+  });
+
+  const midIcon = L.divIcon({
+    className: 'draggable-predio-midpoint',
+    html: '<div style="width:14px;height:14px;background:rgba(37,99,235,0.35);border:2px solid #ffffff;outline:1.5px solid #2563eb;border-radius:50%;cursor:copy;box-shadow:0 1px 4px rgba(0,0,0,0.35);" title="Arrastra para insertar un vértice"></div>',
+    iconSize: [14, 14],
+    iconAnchor: [7, 7]
+  });
+
   return (
     <>
       <Polygon
@@ -155,7 +197,24 @@ export const PredioVertexEditor = ({ positions, onUpdate }) => {
               if (map && map.dragging) map.dragging.disable();
             },
             drag: (e) => handleDrag(idx, e),
-            dragend: (e) => handleDragEnd(idx, e)
+            dragend: (e) => handleDragEnd(idx, e),
+            contextmenu: (e) => handleDeleteVertex(idx, e)
+          }}
+        />
+      ))}
+      {midpoints.map((mp, idx) => (
+        <Marker
+          key={`vert-mid-${idx}`}
+          position={[mp.lat, mp.lng]}
+          draggable={true}
+          zIndexOffset={9000}
+          icon={midIcon}
+          eventHandlers={{
+            dragstart: () => {
+              if (map && map.dragging) map.dragging.disable();
+            },
+            drag: (e) => handleMidDrag(idx, e),
+            dragend: (e) => handleMidDragEnd(idx, e)
           }}
         />
       ))}

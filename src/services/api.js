@@ -50,6 +50,12 @@ window.fetch = async function(resource, init = {}) {
       const isAuthEndpoint = resourceStr.includes('/token') || resourceStr.includes('/system/health');
       if (!isAuthEndpoint) {
         localStorage.removeItem('catastro_token');
+        // Sesión inválida: descartar respuestas autenticadas cacheadas por el Service Worker
+        try {
+          if (typeof caches !== 'undefined') {
+            caches.keys().then(keys => keys.filter(k => k.startsWith('api-')).forEach(k => caches.delete(k))).catch(() => {});
+          }
+        } catch { /* noop */ }
         if (window.location.pathname !== '/') {
           window.location.href = '/';
         }

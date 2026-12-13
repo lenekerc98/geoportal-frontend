@@ -84,12 +84,14 @@ export default function GeoportalSidebar({
   // Capas Locales QGIS (Linderos y Texto)
   isQgisEditing,
   setIsQgisEditing,
+  can = () => true,
   showLocalLinderos = true,
   setShowLocalLinderos,
   showLocalTexts = true,
   setShowLocalTexts,
   qgisLinderosLines = [],
   qgisTextoFeatures = [],
+  onUploadTextShape = null,
   showLocalLinderosTable,
   setShowLocalLinderosTable,
   // SectorSwitchboard props
@@ -213,6 +215,7 @@ export default function GeoportalSidebar({
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
         {/* PANEL: BÚSQUEDA Y HERRAMIENTAS */}
+        {can('buscar_predio') && (
         <div className="sidebar-section">
           <div className="section-title" onClick={() => toggleCategory('buscar')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0px' }}>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -266,9 +269,11 @@ export default function GeoportalSidebar({
             </form>
           )}
         </div>
+        )}
 
         {/* PANEL: GESTIÓN DE DATOS Y HERRAMIENTAS */}
         <div className="sidebar-section">
+          {(can('ortofotos') || can('importar_shapefile') || can('exportar_datos')) && (<>
           <div className="section-title" onClick={() => toggleCategory('gestion')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <Database size={16} color="var(--primary)" />
@@ -280,9 +285,11 @@ export default function GeoportalSidebar({
           {!collapsedCategories.gestion && (
             <>
               <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', marginTop: '10px' }}>
+                {can('ortofotos') && (
                 <button className="btn-primary" onClick={handleProcesarClick} style={{ flex: 1, padding: '8px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }} title="Procesar Nueva Ortofoto">
                   <UploadCloud size={16} /> Ortofoto
                 </button>
+                )}
                 <input
                   type="file"
                   accept=".zip,.xlsx,.xls,.csv"
@@ -290,12 +297,16 @@ export default function GeoportalSidebar({
                   ref={shapefileInputRef}
                   onChange={handleImportShapefile}
                 />
+                {can('importar_shapefile') && (
                 <button className="btn-primary" onClick={() => shapefileInputRef.current?.click()} style={{ flex: 1, padding: '8px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }} title="Subir Shapefile o Excel Masivo para Asistente Atlas">
                   <UploadCloud size={16} /> Shapefile / Excel Atlas
                 </button>
+                )}
+                {can('importar_shapefile') && (
                 <button className="btn-primary" onClick={() => setShowShapefileUploader(true)} style={{ padding: '8px 10px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }} title="Subir Shapefile a Tablas Crudas / BD">
                   <Database size={16} />
                 </button>
+                )}
               </div>
 
               {/* Tarjeta del Shapefile Temporal Atlas Cargado */}
@@ -401,17 +412,23 @@ export default function GeoportalSidebar({
               )}
 
               <div style={{ display: 'flex', gap: '8px', marginBottom: '15px' }}>
+                {can('exportar_datos') && (
                 <button className="btn-primary" onClick={handleExportAll} style={{ flex: 1, padding: '8px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
                   <DownloadCloud size={16} /> Descargar DB
                 </button>
+                )}
+                {can('ortofotos') && (
                 <button className="btn-primary" onClick={handleCatalogarMasivo} style={{ flex: 1, padding: '8px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }} title="Catalogar Carpeta Entera de Ortofotos">
                   <FolderSearch size={16} /> Catalogar
                 </button>
+                )}
               </div>
             </>
           )}
+          </>)}
 
           {/* CATASTRO HISTÓRICO (4D) */}
+          {can('catastro_4d') && (<>
           <div className="section-title" onClick={() => toggleCategory('historico')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '15px' }}>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <Clock size={16} color="var(--primary)" />
@@ -484,6 +501,7 @@ export default function GeoportalSidebar({
               )}
             </div>
           )}
+          </>)}
         </div>
 
         {/* PANEL: ÁRBOL DE CAPAS ESTRUCTURADO (1. Capas) */}
@@ -611,6 +629,7 @@ export default function GeoportalSidebar({
                     </div>
 
                     {/* Puntos de Referencia Predial (SQL Server) */}
+                    {can('ver_referencias_sql') && (
                     <div
                       className={`layer-item ${showReferenciasSql ? 'active' : ''}`}
                       style={{ display: 'flex', alignItems: 'center' }}
@@ -646,6 +665,7 @@ export default function GeoportalSidebar({
                         {showReferenciasSql ? <Eye size={18} color="#f59e0b" /> : <EyeOff size={18} color="#475569" />}
                       </span>
                     </div>
+                    )}
 
                     {/* Capa Local: Linderos (Edicion Local tipo QGIS) */}
                     <div
@@ -677,6 +697,7 @@ export default function GeoportalSidebar({
                       </span>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        {can('edicion_qgis') && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -697,6 +718,7 @@ export default function GeoportalSidebar({
                         >
                           <Edit3 size={14} />
                         </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -752,6 +774,42 @@ export default function GeoportalSidebar({
                       </span>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        {onUploadTextShape && can('guardar_textos') && (
+                          <>
+                            <input
+                              type="file"
+                              accept=".zip,.geojson,.json"
+                              style={{ display: 'none' }}
+                              id="upload-text-shape-input"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (f) onUploadTextShape(f);
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                document.getElementById('upload-text-shape-input')?.click();
+                              }}
+                              style={{
+                                background: 'transparent',
+                                color: '#d97706',
+                                border: '1px solid transparent',
+                                borderRadius: '4px',
+                                padding: '2px 4px',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center'
+                              }}
+                              title="Subir Shape de PUNTOS (.zip) o GeoJSON como etiquetas (elige campo, rotación, tamaño y color como en QGIS)"
+                            >
+                              <UploadCloud size={15} />
+                            </button>
+                          </>
+                        )}
+                        {can('edicion_qgis') && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -772,6 +830,7 @@ export default function GeoportalSidebar({
                         >
                           <Edit3 size={14} />
                         </button>
+                        )}
                         <span
                           onClick={() => setShowLocalTexts && setShowLocalTexts(!showLocalTexts)}
                           style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '2px 4px' }}
@@ -786,6 +845,7 @@ export default function GeoportalSidebar({
               </div>
 
               {/* 1.2. Capas Adicionales */}
+              {can('capas_adicionales') && (
               <div style={{ marginBottom: '8px' }}>
                 <div
                   onClick={() => toggleCategory('capas_adicionales')}
@@ -864,8 +924,10 @@ export default function GeoportalSidebar({
                   </div>
                 )}
               </div>
+              )}
 
               {/* 1.3. Capas Limites */}
+              {can('capas_limitrofes') && (
               <div style={{ marginBottom: '8px' }}>
                 <div
                   onClick={() => toggleCategory('capas_limites')}
@@ -1005,6 +1067,7 @@ export default function GeoportalSidebar({
                   </div>
                 )}
               </div>
+              )}
 
               {/* Capas Temporales (Local IndexedDB) */}
               {temporalLayers.length > 0 && (
@@ -1157,6 +1220,7 @@ export default function GeoportalSidebar({
           )}
 
           {/* ORTOFOTOS (WMS) */}
+          {can('ortofotos') && (
           <div className="sidebar-section">
             <div className="layer-category" onClick={() => toggleCategory('ortofotos')} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -1166,8 +1230,9 @@ export default function GeoportalSidebar({
               {collapsedCategories.ortofotos ? <ChevronRight size={16} color="var(--primary)" /> : <ChevronDown size={16} color="var(--primary)" />}
             </div>
           </div>
+          )}
 
-          {!collapsedCategories.ortofotos && catalogData?.features?.map((f, i) => {
+          {can('ortofotos') && !collapsedCategories.ortofotos && catalogData?.features?.map((f, i) => {
             const filename = f.properties.nombre_archivo;
             const isVisible = individualOrthophotos[filename];
             return (

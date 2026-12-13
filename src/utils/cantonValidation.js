@@ -1,4 +1,5 @@
 import Swal from 'sweetalert2';
+import { escapeHtml } from './sanitize';
 import cantonData from './cantonUrdanetaBoundary.json';
 
 const UTM_RING = cantonData.utm?.coordinates?.[0] || [];
@@ -86,7 +87,8 @@ export function isPointInsideUrdaneta(pt) {
     return isPointInRing(testLng, testLat, WGS_RING);
   }
 
-  return true;
+  // Coordenadas ilegibles: se consideran fuera del cantón (fail-closed)
+  return false;
 }
 
 /**
@@ -148,8 +150,8 @@ export function showOutsideUrdanetaAlert(validationResult, customTitle = '⚠️
 
   const listHtml = outside.slice(0, 6).map(v => `
     <div style="font-family: monospace; font-size: 12px; color: #991b1b; padding: 4px 6px; background: #ffffff; border-radius: 6px; margin-bottom: 4px; border: 1px solid #fecaca; display: flex; justify-content: space-between; align-items: center;">
-      <b style="color: #b91c1c;">📍 ${v.codigo}</b>
-      <span>${v.texto}</span>
+      <b style="color: #b91c1c;">📍 ${escapeHtml(v.codigo)}</b>
+      <span>${escapeHtml(v.texto)}</span>
     </div>
   `).join('');
 

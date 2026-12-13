@@ -21,6 +21,14 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 
+// Credenciales por variables de entorno (nunca hardcodeadas en el repositorio)
+const CATASTRO_USER = process.env.CATASTRO_USER;
+const CATASTRO_PASSWORD = process.env.CATASTRO_PASSWORD;
+if (!CATASTRO_USER || !CATASTRO_PASSWORD) {
+  console.error('[ERROR] Define las variables de entorno CATASTRO_USER y CATASTRO_PASSWORD antes de ejecutar este script.');
+  process.exit(1);
+}
+
 const execFileAsync = promisify(execFile);
 
 const UNIFIED_DIR = 'C:\\LNCZ\\proyecto-catastro-2026\\Shapes_carga\\SHAPE_URDANETA_DOS\\transformar\\SALIDA_UNIFICADA';
@@ -77,7 +85,7 @@ async function getAuthToken() {
   const res = await fetch(`${BACKEND_LOCAL}/api/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'username=lcedeno&password=lenekerc98'
+    body: new URLSearchParams({ username: CATASTRO_USER, password: CATASTRO_PASSWORD }).toString()
   });
   if (!res.ok) {
     throw new Error(`Error autenticando en ${BACKEND_LOCAL}: HTTP ${res.status}`);
