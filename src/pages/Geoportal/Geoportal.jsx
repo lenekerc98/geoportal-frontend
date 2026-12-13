@@ -2,15 +2,15 @@ import ShapefileAtlasModal from '../../components/MapViewer/ShapefileAtlasModal'
 import React, { useState, useEffect, useRef, useContext, useCallback, useMemo } from 'react';
 import Swal from 'sweetalert2';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { MapContainer, TileLayer, GeoJSON, ScaleControl, useMapEvents, useMap, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
+import { MapContainer, TileLayer, GeoJSON, ScaleControl, Polyline, CircleMarker, Polygon, Popup, Marker, LayerGroup } from 'react-leaflet';
 import L from 'leaflet';
-import { Plus, Maximize, Search, Save, Layers, Target, Eye, EyeOff, Trash2, X, Download, User, TableProperties, MousePointer2, UploadCloud, Loader2, FolderSearch, AlertCircle, CheckCircle2, Ruler, Edit, Menu, Navigation, ChevronDown, ChevronRight, DownloadCloud, Upload, ZoomIn, ZoomOut, Scan, Hexagon, Minus, MapPin, Clock, Database, Image, Map, Settings, Info, Boxes, Check, Sparkles, FileSpreadsheet, Scissors, RotateCw, FileText, Shield, ShieldAlert, Square, Palette, Sliders, MoreVertical, Edit3 } from 'lucide-react';
+import { Plus, Layers, X, MousePointer2, Loader2, AlertCircle, CheckCircle2, Hexagon, Minus, MapPin, Boxes, Check, RotateCw } from 'lucide-react';
 import proj4 from 'proj4';
 import shpwrite from '@mapbox/shp-write';
 
 import * as XLSX from 'xlsx';
-import { API_URL, safeDecodeJwt } from '../../services/api';
-import { getOfflinePredios, saveOfflinePredio, removeOfflinePredio, getOfflinePrediosCount, generateOfflineId, OFFLINE_META_FIELDS } from '../../services/offlineDB';
+import { API_URL } from '../../services/api';
+import { getOfflinePredios, saveOfflinePredio, removeOfflinePredio, generateOfflineId, OFFLINE_META_FIELDS } from '../../services/offlineDB';
 import { confirmDelete, showSuccess, showError } from '../../utils/swal';
 import { saveTemporalLayer, getTemporalLayers, deleteTemporalLayer } from '../../utils/indexedDB';
 import './Geoportal.css';
@@ -43,7 +43,6 @@ import InteractiveSelectionHandler from './components/Map/InteractiveSelectionHa
 
 import { MapContextMenu, MapInteractionHandler } from './components/Toolbars/MapContextMenu';
 
-import SectorColorPickerButton from './components/Map/SectorColorPickerButton';
 
 
 import FeatureContextMenuComponent, { getFeatureDisplayName } from './components/Toolbars/FeatureContextMenu';
@@ -54,6 +53,8 @@ import { FeatureEditor, PredioVertexEditor } from './components/Map/FeatureEdito
 import SidebarContextMenu from './components/Sidebar/SidebarContextMenu';
 import GeoportalSidebar from './components/Sidebar/GeoportalSidebar';
 import MapDock from './components/Toolbars/MapDock';
+import useOfflineSync from './hooks/useOfflineSync';
+import OfflineStatusBadge from './components/Map/OfflineStatusBadge';
 import { usePermisos } from '../../utils/permisos';
 
 export default function Geoportal() {
@@ -984,9 +985,11 @@ export default function Geoportal() {
   const [reporteLinderacionCode, setReporteLinderacionCode] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
   const [userAccuracy, setUserAccuracy] = useState(null);
-  const [offlineCount, setOfflineCount] = useState(0);
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [isSyncing, setIsSyncing] = useState(false);
+  const { offlineCount, setOfflineCount, isOnline, isSyncing, refreshOfflineCount, syncOfflineData } = useOfflineSync({
+    authToken,
+    notify: (msg) => setToastMsg(msg),
+    onSynced: () => { if (showPredios) fetchMapData(); },
+  });
 
   // Fraccionamiento de Predios
   const [isSplittingPredio, setIsSplittingPredio] = useState(false);
@@ -1601,15 +1604,6 @@ export default function Geoportal() {
     };
   }, [map]);
 
-  const refreshOfflineCount = useCallback(async () => {
-    try {
-      const count = await getOfflinePrediosCount();
-      setOfflineCount(count);
-    } catch (e) {
-      console.warn("Error leyendo offline count:", e);
-    }
-  }, []);
-
   const mapOfflineFeature = useCallback((p) => {
     let geom = null;
     try {
@@ -2057,177 +2051,6 @@ export default function Geoportal() {
       }
     }
   };
-
-  // Candado para evitar sincronizaciones concurrentes (evento 'online' + montaje + botón manual)
-  const isSyncingRef = useRef(false);
-
-  const syncOfflineData = async (manual = false) => {
-    if (!navigator.onLine || !authToken) {
-      if (manual) {
-        setToastMsg({ type: 'warning', title: 'Sin Conexión', message: 'No hay conexión a internet para sincronizar en este momento.' });
-      }
-      return;
-    }
-    if (isSyncingRef.current) {
-      if (manual) {
-        setToastMsg({ type: 'info', title: 'Sincronización en curso', message: 'Ya se están subiendo los predios pendientes. Espera a que termine.' });
-      }
-      return;
-    }
-    isSyncingRef.current = true;
-
-    setIsSyncing(true);
-    try {
-      const offlinePredios = await getOfflinePredios();
-      setOfflineCount(offlinePredios.length);
-      if (offlinePredios.length === 0) {
-        if (manual) {
-          setToastMsg({ type: 'info', title: 'Al Día', message: 'No hay predios pendientes de sincronizar en tu teléfono.' });
-        }
-        return;
-      }
-
-      const currentUsername = safeDecodeJwt(authToken)?.sub || null;
-
-      let synced = 0;
-      let skippedOtherUser = 0;
-      let newPosesionarios = 0;
-      let linkedPosesionarios = 0;
-
-      for (const p of offlinePredios) {
-        const offlineId = p.offline_id;
-
-        // No enviar registros capturados por otro usuario con la sesión actual
-        if (p._user && currentUsername && p._user !== currentUsername) {
-          skippedOtherUser++;
-          continue;
-        }
-
-        // Registros antiguos sin _op se tratan como creación
-        const op = p._op === 'update' && p._predio_id ? 'update' : 'create';
-
-        const payload = { ...p };
-        delete payload.offline_id;
-        delete payload.isOffline;
-        delete payload.timestamp;
-        OFFLINE_META_FIELDS.forEach(k => delete payload[k]);
-        if (payload.id === offlineId || (typeof payload.id === 'string' && payload.id.startsWith('offline_'))) {
-          delete payload.id;
-        }
-
-        if (payload.cedula_temporal && payload.nombre_temporal && !payload.posesionario_id) {
-          try {
-            // 1. Intentar buscar si el posesionario ya existe en la BD
-            const checkRes = await fetch(`${API_URL}/api/gis/posesionarios/buscar/${encodeURIComponent(payload.cedula_temporal)}`, {
-              headers: { 'Authorization': `Bearer ${authToken}` }
-            });
-
-            if (checkRes.ok) {
-              const existingData = await checkRes.json();
-              payload.posesionario_id = existingData.id;
-              linkedPosesionarios++;
-            } else {
-              // 2. Si no existe, crearlo
-              const posRes = await fetch(`${API_URL}/api/gis/posesionarios`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-                body: JSON.stringify({ cedula: payload.cedula_temporal, nombre: payload.nombre_temporal })
-              });
-              if (posRes.ok) {
-                const posData = await posRes.json();
-                payload.posesionario_id = posData.id;
-                newPosesionarios++;
-              }
-            }
-          } catch (e) {
-            console.error("Error sincronizando posesionario", e);
-          }
-        }
-
-        delete payload.cedula_temporal;
-        delete payload.nombre_temporal;
-
-        // Clave de idempotencia: el backend omite el alta si ya registró este offline_id
-        if (op === 'create') payload.offline_id = offlineId;
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 20000);
-        try {
-          const res = await fetch(
-            op === 'update' ? `${API_URL}/api/gis/predios/${encodeURIComponent(p._predio_id)}` : `${API_URL}/api/gis/predios`,
-            {
-              method: op === 'update' ? 'PUT' : 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-              body: JSON.stringify(payload),
-              signal: controller.signal
-            }
-          );
-          clearTimeout(timeoutId);
-
-          let isDuplicate = res.status === 409;
-          if (res.ok && !isDuplicate) {
-            const body = await res.clone().json().catch(() => null);
-            isDuplicate = !!(body && (body.duplicate === true || body.duplicado === true));
-          }
-
-          if (res.ok || isDuplicate) {
-            // Éxito o ya registrado previamente (reintento idempotente): eliminar copia local
-            await removeOfflinePredio(offlineId);
-            synced++;
-          } else {
-            // Timeout/5xx/validación: conservar el registro local para reintentar
-            console.warn(`Predio offline ${offlineId} no sincronizado (HTTP ${res.status}); se conserva localmente.`);
-          }
-        } catch (e) {
-          clearTimeout(timeoutId);
-          console.error("Error sincronizando predio (se conserva localmente)", offlineId, e);
-        }
-      }
-
-      await refreshOfflineCount();
-
-      if (synced > 0) {
-        let msg = `Se sincronizaron ${synced} predios a la base de datos con éxito.`;
-        if (newPosesionarios > 0) msg += `\nSe crearon ${newPosesionarios} posesionarios nuevos.`;
-        if (linkedPosesionarios > 0) msg += `\nSe enlazaron ${linkedPosesionarios} posesionarios ya existentes.`;
-
-        showSuccess(msg);
-        if (showPredios) fetchMapData();
-      } else if (manual) {
-        setToastMsg({ type: 'warning', title: 'Sincronización Incompleta', message: 'No se pudieron subir los predios. Verifica la señal y reintenta.' });
-      }
-      if (skippedOtherUser > 0 && manual) {
-        setToastMsg({ type: 'warning', title: 'Predios de otro usuario', message: `${skippedOtherUser} predio(s) pendientes fueron capturados por otro usuario y no se subirán con tu sesión.` });
-      }
-    } catch (err) {
-      console.error("Error during sync", err);
-    } finally {
-      isSyncingRef.current = false;
-      setIsSyncing(false);
-    }
-  };
-
-  useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      syncOfflineData(false);
-    };
-    const handleOffline = () => {
-      setIsOnline(false);
-    };
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    // Intentar sincronizar al montar y verificar conteo local
-    refreshOfflineCount();
-    syncOfflineData(false);
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, [authToken, refreshOfflineCount]);
 
   const handleDeletePredio = async (id, isOffline = false) => {
     if (!isOffline && !can('baja_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite eliminar o dar de baja predios.' }); return; }
@@ -4914,77 +4737,7 @@ export default function Geoportal() {
         />
 
         {/* WIDGET DE ESTADO OFFLINE & SINCRONIZACIÓN */}
-        <div style={{
-          position: 'absolute',
-          top: '20px',
-          left: '20px',
-          zIndex: 1000,
-          pointerEvents: 'auto',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          background: 'var(--bg-panel)',
-          border: '1px solid var(--card-border)',
-          borderRadius: '30px',
-          padding: '6px 14px',
-          boxShadow: '0 4px 15px rgba(0,0,0,0.25)',
-          backdropFilter: 'blur(10px)',
-          fontSize: '12px',
-          color: 'var(--text-main)',
-          userSelect: 'none'
-        }}>
-          <div style={{
-            width: '8px',
-            height: '8px',
-            borderRadius: '50%',
-            backgroundColor: isOnline ? '#10b981' : '#f59e0b',
-            boxShadow: `0 0 8px ${isOnline ? '#10b981' : '#f59e0b'}`
-          }} />
-          <span style={{ fontWeight: '600' }}>
-            {isOnline ? 'En Línea' : 'Modo Campo Offline'}
-          </span>
-
-          {offlineCount > 0 && (
-            <span style={{
-              background: '#fef3c7',
-              color: '#b45309',
-              padding: '2px 8px',
-              borderRadius: '12px',
-              fontWeight: '700',
-              fontSize: '11px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px'
-            }}>
-              💾 {offlineCount} local{offlineCount > 1 ? 'es' : ''}
-            </span>
-          )}
-
-          {offlineCount > 0 && isOnline && (
-            <button
-              onClick={() => syncOfflineData(true)}
-              disabled={isSyncing}
-              style={{
-                marginLeft: '4px',
-                padding: '4px 10px',
-                borderRadius: '15px',
-                border: 'none',
-                background: '#10b981',
-                color: 'white',
-                fontSize: '11px',
-                fontWeight: 'bold',
-                cursor: isSyncing ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px'
-              }}
-              title="Subir predios guardados localmente a la base de datos central"
-            >
-              {isSyncing ? <Loader2 size={12} className="spin" /> : <UploadCloud size={12} />}
-              {isSyncing ? 'Subiendo...' : `Subir (${offlineCount})`}
-            </button>
-          )}
-        </div>
+        <OfflineStatusBadge isOnline={isOnline} offlineCount={offlineCount} isSyncing={isSyncing} onSync={() => syncOfflineData(true)} />
 
         {!isSidebarOpen && (
           <button
