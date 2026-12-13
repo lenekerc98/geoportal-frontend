@@ -3788,7 +3788,6 @@ export default function Geoportal() {
           isSplittingPredio={isSplittingPredio}
           isQgisEditing={isQgisEditing}
           isMeasuring={isMeasuring}
-          isLocating={!!userLocation}
           hasActiveAction={hasActiveAction}
           onNavegar={() => { setIsMeasuring(false); setIsDrawingPredio(false); setIsSnapped(false); setIsAddingPredio(false); setZoomMode(null); }}
           onZoomIn={() => {
@@ -3807,7 +3806,6 @@ export default function Geoportal() {
               message: 'Haz clic en el mapa para marcar los vértices (Ctrl+Z para deshacer). Doble clic o Enter para finalizar.'
             });
           }}
-          onPredioGps={() => handleGeneratePredioAtPoint(null, 20)}
           onFraccionar={handleStartFraccionamiento}
           onToggleQgis={() => {
             const nextState = !isQgisEditing;
@@ -3830,22 +3828,6 @@ export default function Geoportal() {
             }
           }}
           onMedir={() => { setIsMeasuring(!isMeasuring); setIsAddingPredio(false); setIsDrawingPredio(false); setIsSnapped(false); setMeasurePoints([]); setMousePos(null); }}
-          onUbicacion={() => {
-            if (map) {
-              // Alternar rastreo
-              if (window.isTrackingLocation) {
-                map.stopLocate();
-                window.isTrackingLocation = false;
-                setUserLocation(null);
-                window.hasShownLocationToast = false;
-                setToastMsg({ type: 'info', title: 'Rastreo Detenido', message: 'Se ha detenido el seguimiento de tu ubicación.' });
-              } else {
-                window.isFirstLocationFound = false; // Reset flag
-                map.locate({ setView: false, maxZoom: 18, enableHighAccuracy: true, watch: true });
-                window.isTrackingLocation = true;
-              }
-            }
-          }}
           onCancelar={handleCancelAllActions}
         />
 

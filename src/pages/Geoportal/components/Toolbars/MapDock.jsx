@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  MousePointer2, ZoomIn, ZoomOut, Plus, MapPin, Scissors, Edit3, Ruler, Navigation, X, Boxes,
+  MousePointer2, ZoomIn, ZoomOut, Plus, Scissors, Edit3, Ruler, X, Boxes,
   ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
 
@@ -19,7 +19,6 @@ export default function MapDock({
   isSplittingPredio,
   isQgisEditing,
   isMeasuring,
-  isLocating,
   hasActiveAction,
   isDrawingToolsOpen,
   collapsed,
@@ -29,12 +28,10 @@ export default function MapDock({
   onZoomIn,
   onZoomOut,
   onAgregarPredio,
-  onPredioGps,
   onFraccionar,
   onToggleDrawingTools,
   onToggleQgis,
   onMedir,
-  onUbicacion,
   onCancelar,
 }) {
   return (
@@ -84,17 +81,9 @@ export default function MapDock({
         <Ruler size={17} /> <span className="dock-button-text">Medir</span>
       </button>
 
-      <button
-        onClick={onUbicacion}
-        className={`dock-button ubicacion ${isLocating ? 'active' : ''}`}
-        title="Mi Ubicación GPS (Rastreo en tiempo real)"
-      >
-        <Navigation size={17} /> <span className="dock-button-text">Mi Ubicación</span>
-      </button>
-
       <div className="dock-divider"></div>
 
-      {can('crear_predio') && (<>
+      {can('crear_predio') && (
         <button
           onClick={onAgregarPredio}
           className={`dock-button agregar ${isAgregandoPredio ? 'active' : ''}`}
@@ -102,16 +91,7 @@ export default function MapDock({
         >
           <Plus size={17} /> <span className="dock-button-text">Agregar Predio</span>
         </button>
-
-        <button
-          onClick={onPredioGps}
-          className="dock-button"
-          title="Crear un predio base (20x20m) en mi posición satelital GPS actual"
-          style={{ color: '#10b981' }}
-        >
-          <MapPin size={17} /> <span className="dock-button-text">Predio GPS</span>
-        </button>
-      </>)}
+      )}
 
       {can('fraccionar_predio') && (
         <button
