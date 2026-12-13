@@ -6,7 +6,7 @@ import proj4 from 'proj4';
 
 import { 
   Edit3, Move, Type, Save, Trash2, Sliders, 
-  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, GripVertical, Undo2, Redo2, LocateFixed, MoreHorizontal, FolderOpen, Palette, Magnet, Download, Database, Compass, Hand
+  Minus, Hexagon, MousePointer2, MousePointerClick, Upload, Table2, X, EyeOff, Eye, Printer, Check, Undo2, Redo2, LocateFixed, MoreHorizontal, FolderOpen, Palette, Magnet, Download, Database, Compass, Hand, ChevronsLeft, ChevronsRight
 } from 'lucide-react';
 import { API_URL } from '../../services/api';
 import {
@@ -431,6 +431,7 @@ export default function QgisLinderosEditor({
   const map = useMap();
   const fileInputRef = useRef(null);
   const barRef = useRef(null);
+  const ctxBarRef = useRef(null);
   const propsPanelRef = useRef(null);
   const tablePanelRef = useRef(null);
 
@@ -438,7 +439,7 @@ export default function QgisLinderosEditor({
   // arrastra el mapa en vez del control. En Leaflet 1.9 disableClickPropagation no bloquea 'click',
   // así React sigue recibiendo onChange/onClick.
   useEffect(() => {
-    [barRef.current, propsPanelRef.current, tablePanelRef.current].forEach(el => {
+    [barRef.current, ctxBarRef.current, propsPanelRef.current, tablePanelRef.current].forEach(el => {
       if (el && !el._qgisLeafletIsolated) {
         L.DomEvent.disableClickPropagation(el);
         L.DomEvent.disableScrollPropagation(el);
@@ -447,7 +448,14 @@ export default function QgisLinderosEditor({
     });
   });
 
-  const [barPos, setBarPos] = useState(null);
+  // Barra de edición vertical a la izquierda; plegada = solo iconos (se recuerda en el navegador)
+  const [barCollapsed, setBarCollapsed] = useState(() => localStorage.getItem('qgis_bar_collapsed') === '1');
+  const toggleBarCollapsed = () => setBarCollapsed(c => {
+    localStorage.setItem('qgis_bar_collapsed', c ? '0' : '1');
+    return !c;
+  });
+  // Los paneles (propiedades, estilo, tabla) se abren a la derecha de la barra
+  const panelLeft = isEditing && !hideFloatingBar ? (barCollapsed ? '76px' : '196px') : '20px';
   const [activeTool, setActiveTool] = useState('select');
   const [drawBuffer, setDrawBuffer] = useState([]);
   const [baseOrigin, setBaseOrigin] = useState(null);
@@ -619,40 +627,6 @@ export default function QgisLinderosEditor({
 
     return () => container.classList.remove(...cursorClasses);
   }, [map, isEditing, activeTool]);
-
-  const handleStartBarDrag = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (map && map.dragging) map.dragging.disable();
-
-    const el = barRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const parentRect = el.offsetParent ? el.offsetParent.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-
-    const startMouseX = e.clientX;
-    const startMouseY = e.clientY;
-    const startLeft = rect.left - parentRect.left;
-    const startTop = rect.top - parentRect.top;
-
-    const onMove = (mv) => {
-      const maxLeft = Math.max(8, (parentRect.width || window.innerWidth) - rect.width - 8);
-      const maxTop = Math.max(8, (parentRect.height || window.innerHeight) - rect.height - 8);
-      setBarPos({
-        x: Math.min(maxLeft, Math.max(8, startLeft + (mv.clientX - startMouseX))),
-        y: Math.min(maxTop, Math.max(8, startTop + (mv.clientY - startMouseY)))
-      });
-    };
-
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (map && map.dragging) map.dragging.enable();
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
 
   useMapEvents({
     moveend() {
@@ -1462,10 +1436,6 @@ export default function QgisLinderosEditor({
     return { textPts, lineParts };
   }, [isEditing, selCount, selSets, textoFeatures, linderosLines, prediosPolygons]);
 
-  const barPositionStyle = barPos
-    ? { top: `${barPos.y}px`, left: `${barPos.x}px`, transform: 'none' }
-    : { top: '68px', left: '50%', transform: 'translateX(-50%)' };
-
   const needsZoomForDrag = isEditing && allPreparedTexts.length > 60 && interactiveTexts.length === 0;
 
   return (
@@ -1478,43 +1448,42 @@ export default function QgisLinderosEditor({
         onChange={handleDirectFileUpload} 
       />
 
-      {/* 1. BARRA FLOTANTE COMPACTA (Solo visible con Lápiz Encendido y sin colisionar con el constructor unificado P01..Pn) */}
+      {/* 1. BARRA DE EDICIÓN: vertical a la izquierda, plegable a solo iconos */}
       {isEditing && !hideFloatingBar && (
-        <div 
+        <div
           ref={barRef}
-          className="qgis-compact-bar editing-on"
+          className={`qgis-compact-bar editing-on qgis-vbar ${barCollapsed ? 'collapsed' : ''}`}
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
           onDoubleClick={e => e.stopPropagation()}
-          style={{
-            position: 'absolute',
-            ...barPositionStyle,
-            zIndex: 1000,
-            borderRadius: '10px',
-            padding: '5px 8px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '5px',
-            fontFamily: "'Inter', sans-serif",
-            maxWidth: '96vw',
-            userSelect: 'none'
-          }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-            <div
-              onPointerDown={handleStartBarDrag}
-              style={{ cursor: 'grab', display: 'flex', alignItems: 'center', padding: '3px 2px', color: 'var(--text-muted, #64748b)' }}
-              title="Arrastra desde aquí para mover esta barra"
-            >
-              <GripVertical size={14} />
+          <div className="qgis-vbar-tools">
+            <div className="qgis-vbar-head">
+              <span className="qgis-btn-label" style={{ display: 'flex', alignItems: 'center', gap: '5px', flex: 1 }}><Edit3 size={12} /> Edición</span>
+              <button
+                onClick={toggleBarCollapsed}
+                className="qgis-vbar-icon"
+                title={barCollapsed ? 'Mostrar los nombres' : 'Plegar: solo iconos'}
+                aria-label={barCollapsed ? 'Desplegar la barra de edición' : 'Plegar la barra de edición'}
+              >
+                {barCollapsed ? <ChevronsRight size={14} /> : <ChevronsLeft size={14} />}
+              </button>
+              <button
+                onClick={onCloseBar || onToggleEditing}
+                className="qgis-vbar-icon"
+                title="Terminar la edición"
+                aria-label="Terminar la edición"
+              >
+                <X size={14} />
+              </button>
             </div>
 
             {/* Herramientas de edición */}
             <button onClick={() => { setActiveTool('pan'); setDrawBuffer([]); setBaseOrigin(null); setMoveSelOnly(false); }} className={`qgis-bar-btn ${activeTool === 'pan' ? 'active' : ''}`} title="Desplazar el mapa arrastrando (también con el botón central del mouse)">
-              <Hand size={13} /> Desplazar
+              <Hand size={13} /> <span className="qgis-btn-label">Desplazar</span>
             </button>
             <button onClick={() => { setActiveTool('select'); setDrawBuffer([]); setBaseOrigin(null); setMoveSelOnly(false); }} className={`qgis-bar-btn ${activeTool === 'select' ? 'active' : ''}`} title="Seleccionar: clic en un elemento o arrastra un rectángulo para seleccionar varios (Shift suma). Doble clic edita los vértices de un polígono.">
-              <MousePointer2 size={13} /> Mover
+              <MousePointer2 size={13} /> <span className="qgis-btn-label">Mover</span>
             </button>
             <button
               onClick={() => {
@@ -1529,13 +1498,13 @@ export default function QgisLinderosEditor({
               className={`qgis-bar-btn ${activeTool === 'edit_vertex' ? 'active' : ''}`}
               title="Editar vértices: arrastra un vértice para moverlo, el punto medio para insertar uno nuevo y clic derecho para eliminarlo"
             >
-              <MousePointerClick size={13} /> Vértices
+              <MousePointerClick size={13} /> <span className="qgis-btn-label">Vértices</span>
             </button>
             <button onClick={() => { setActiveTool(activeTool === 'draw_line' ? 'select' : 'draw_line'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'draw_line' ? 'active' : ''}`} title="Dibujar una línea (lindero)">
-              <Minus size={13} /> Línea
+              <Minus size={13} /> <span className="qgis-btn-label">Línea</span>
             </button>
             <button onClick={() => { setActiveTool(activeTool === 'add_text' ? 'select' : 'add_text'); setDrawBuffer([]); }} className={`qgis-bar-btn ${activeTool === 'add_text' ? 'active' : ''}`} title="Agregar un texto en el mapa">
-              <Type size={13} /> Texto
+              <Type size={13} /> <span className="qgis-btn-label">Texto</span>
             </button>
             <button
               onClick={() => {
@@ -1551,7 +1520,7 @@ export default function QgisLinderosEditor({
               className={`qgis-bar-btn ${activeTool === 'draw_poly' ? 'active' : ''}`}
               title="Dibujar un polígono o predio vértice por vértice (P01, P02...)"
             >
-              <Hexagon size={13} /> Polígono
+              <Hexagon size={13} /> <span className="qgis-btn-label">Polígono</span>
             </button>
 
             <button
@@ -1560,11 +1529,12 @@ export default function QgisLinderosEditor({
               style={snapEnabled ? { background: 'rgba(22, 163, 74, 0.14)', color: '#15803d', borderColor: 'rgba(22, 163, 74, 0.4)', fontWeight: 700 } : undefined}
               title="Imán Magnético (Snapping) hacia vértices y linderos de todas las capas visibles"
             >
-              <Magnet size={13} /> Imán
+              <Magnet size={13} /> <span className="qgis-btn-label">Imán</span>
             </button>
 
-            <span style={{ width: '1px', alignSelf: 'stretch', background: 'var(--card-border, rgba(0,0,0,0.12))', margin: '0 2px' }} />
+            <span className="qgis-sep" style={{ width: '1px', alignSelf: 'stretch', background: 'var(--card-border, rgba(0,0,0,0.12))', margin: '0 2px' }} />
 
+            <div className="qgis-dock-row">
             <button
               onClick={handleUndo}
               disabled={historyCounts.undo === 0 && drawBuffer.length === 0}
@@ -1583,6 +1553,7 @@ export default function QgisLinderosEditor({
             >
               <Redo2 size={13} />
             </button>
+            </div>
 
             <button
               onClick={handleSaveToIndexedDB}
@@ -1590,7 +1561,7 @@ export default function QgisLinderosEditor({
               style={{ color: '#ffffff', borderColor: '#15803d', background: '#16a34a', fontWeight: 700 }}
               title="Guardar los cambios"
             >
-              <Save size={13} /> Guardar
+              <Save size={13} /> <span className="qgis-btn-label">Guardar</span>
             </button>
 
             {/* Menú con el resto de opciones */}
@@ -1600,12 +1571,12 @@ export default function QgisLinderosEditor({
                 className={`qgis-bar-btn ${showMoreMenu ? 'active' : ''}`}
                 title="Más opciones"
               >
-                <MoreHorizontal size={13} /> Más
+                <MoreHorizontal size={13} /> <span className="qgis-btn-label">Más</span>
               </button>
               {showMoreMenu && (
                 <div
                   className="qgis-themed-card"
-                  style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 1200, minWidth: '230px', borderRadius: '10px', padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', boxShadow: '0 10px 30px rgba(0,0,0,0.25)' }}
+                  style={{ position: 'absolute', bottom: 0, left: 'calc(100% + 10px)', zIndex: 1200, minWidth: '230px', borderRadius: '10px', padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', boxShadow: '0 10px 30px rgba(0,0,0,0.25)' }}
                 >
                   {[
                     { icon: <Upload size={14} />, label: 'Subir Shapefile (.zip) o GeoJSON', onClick: () => fileInputRef.current?.click() },
@@ -1655,70 +1626,71 @@ export default function QgisLinderosEditor({
                 </div>
               )}
             </div>
-
-            <button
-              onClick={onCloseBar || onToggleEditing}
-              style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer', padding: '2px', display: 'flex' }}
-              title="Cerrar barra"
-            >
-              <X size={15} />
-            </button>
           </div>
-
-          {/* Avisos contextuales: solo aparecen cuando hacen falta */}
-          {(selCount > 0 || activeTool === 'base_point' || needsZoomForDrag || ((activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0)) && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', paddingTop: '4px', borderTop: '1px solid var(--card-border, rgba(0,0,0,0.08))' }}>
-              {activeTool === 'base_point' && (
-                <button onClick={() => { setActiveTool('select'); setBaseOrigin(null); setMoveSelOnly(false); }} className="qgis-bar-btn active" title="Cancelar mover con punto base">
-                  <Move size={12} /> {moveSelOnly ? `Mover selección (${selCount}): ` : ''}{baseOrigin ? 'Clic en el destino...' : 'Clic en el punto base...'} <X size={11} />
-                </button>
-              )}
-              {selCount > 0 && activeTool !== 'base_point' && (
-                <>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#b45309', padding: '0 2px' }}>
-                    {selCount} seleccionado(s)
-                  </span>
-                  <span style={{ fontSize: '10.5px', color: 'var(--text-muted, #64748b)', paddingRight: '2px' }}>
-                    {[
-                      selSets.texts.size && `${selSets.texts.size} texto(s)`,
-                      selSets.lines.size && `${selSets.lines.size} línea(s)`,
-                      selSets.polygons.size && `${selSets.polygons.size} polígono(s)`,
-                    ].filter(Boolean).join(' · ')}
-                  </span>
-                  {selSets.texts.size > 0 && (
-                    <button onClick={() => { setBulkScope('selection'); setShowBulkTextStyle(true); setSelectedElement(null); }} className="qgis-bar-btn" title="Cambiar tamaño, color, transparencia o texto de los textos seleccionados">
-                      <Palette size={12} /> Estilo
-                    </button>
-                  )}
-                  <button onClick={handleStartMoveSelection} className="qgis-bar-btn" title="Mover la selección con punto base">
-                    <Move size={12} /> Mover
-                  </button>
-                  <button onClick={handleDeleteSelection} className="qgis-bar-btn" style={{ color: '#dc2626' }} title="Eliminar la selección (Supr)">
-                    <Trash2 size={12} /> Eliminar
-                  </button>
-                  <button onClick={clearMultiSel} className="qgis-bar-btn" title="Quitar la selección (Esc)">
-                    <X size={12} /> Quitar
-                  </button>
-                </>
-              )}
-              {needsZoomForDrag && (
-                <button
-                  onClick={() => setForceShowAllZoom(!forceShowAllZoom)}
-                  className={`qgis-bar-btn ${forceShowAllZoom ? 'active' : ''}`}
-                  style={{ fontSize: '10px', color: forceShowAllZoom ? '#fff' : '#d97706' }}
-                  title="Visibilidad automática por escala (QGIS): oculta al alejar para máxima velocidad. Clic para forzar ver de lejos."
-                >
-                  {forceShowAllZoom ? 'Escala Auto' : 'Zoom + (Ver Nombres)'}
-                </button>
-              )}
-              {(activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0 && (
-                <button onClick={activeTool === 'draw_line' ? finishDrawingLine : finishDrawingPolygon} className="qgis-bar-btn" style={{ background: '#16a34a', color: '#fff', borderColor: '#15803d' }}>
-                  <Check size={12} /> Terminar ({drawBuffer.length})
-                </button>
-              )}
-            </div>
-          )}
         </div>
+      )}
+
+      {/* 1B. AVISOS CONTEXTUALES (selección, punto base, terminar dibujo): franja arriba al centro */}
+      {isEditing && !hideFloatingBar && (
+        (selCount > 0 || activeTool === 'base_point' || needsZoomForDrag || ((activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0)) && (
+          <div
+            ref={ctxBarRef}
+            className="qgis-compact-bar editing-on"
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
+            style={{ position: 'absolute', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 1000, borderRadius: '10px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', maxWidth: 'calc(100% - 480px)', fontFamily: "'Inter', sans-serif", userSelect: 'none' }}
+          >
+            {activeTool === 'base_point' && (
+              <button onClick={() => { setActiveTool('select'); setBaseOrigin(null); setMoveSelOnly(false); }} className="qgis-bar-btn active" title="Cancelar mover con punto base">
+                <Move size={12} /> {moveSelOnly ? `Mover selección (${selCount}): ` : ''}{baseOrigin ? 'Clic en el destino...' : 'Clic en el punto base...'} <X size={11} />
+              </button>
+            )}
+            {selCount > 0 && activeTool !== 'base_point' && (
+              <>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: '#b45309', padding: '0 2px' }}>
+                  {selCount} seleccionado(s)
+                </span>
+                <span style={{ fontSize: '10.5px', color: 'var(--text-muted, #64748b)', paddingRight: '2px' }}>
+                  {[
+                    selSets.texts.size && `${selSets.texts.size} texto(s)`,
+                    selSets.lines.size && `${selSets.lines.size} línea(s)`,
+                    selSets.polygons.size && `${selSets.polygons.size} polígono(s)`,
+                  ].filter(Boolean).join(' · ')}
+                </span>
+                {selSets.texts.size > 0 && (
+                  <button onClick={() => { setBulkScope('selection'); setShowBulkTextStyle(true); setSelectedElement(null); }} className="qgis-bar-btn" title="Cambiar tamaño, color, transparencia o texto de los textos seleccionados">
+                    <Palette size={12} /> Estilo
+                  </button>
+                )}
+                <button onClick={handleStartMoveSelection} className="qgis-bar-btn" title="Mover la selección con punto base">
+                  <Move size={12} /> Mover
+                </button>
+                <button onClick={handleDeleteSelection} className="qgis-bar-btn" style={{ color: '#dc2626' }} title="Eliminar la selección (Supr)">
+                  <Trash2 size={12} /> Eliminar
+                </button>
+                <button onClick={clearMultiSel} className="qgis-bar-btn" title="Quitar la selección (Esc)">
+                  <X size={12} /> Quitar
+                </button>
+              </>
+            )}
+            {needsZoomForDrag && (
+              <button
+                onClick={() => setForceShowAllZoom(!forceShowAllZoom)}
+                className={`qgis-bar-btn ${forceShowAllZoom ? 'active' : ''}`}
+                style={{ fontSize: '10px', color: forceShowAllZoom ? '#fff' : '#d97706' }}
+                title="Visibilidad automática por escala (QGIS): oculta al alejar para máxima velocidad. Clic para forzar ver de lejos."
+              >
+                {forceShowAllZoom ? 'Escala Auto' : 'Zoom + (Ver Nombres)'}
+              </button>
+            )}
+            {(activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0 && (
+              <button onClick={activeTool === 'draw_line' ? finishDrawingLine : finishDrawingPolygon} className="qgis-bar-btn" style={{ background: '#16a34a', color: '#fff', borderColor: '#15803d' }}>
+                <Check size={12} /> Terminar ({drawBuffer.length})
+              </button>
+            )}
+          </div>
+        )
       )}
 
       {/* 2. CAPA AISLADA DE PREVISUALIZACIÓN CON MOUSE E IMÁN MAGNÉTICO */}
@@ -1825,7 +1797,7 @@ export default function QgisLinderosEditor({
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
           onWheel={e => e.stopPropagation()}
-          style={{ position: 'absolute', top: '70px', left: '20px', zIndex: 1100, borderRadius: '10px', padding: '12px', width: '270px', maxHeight: 'calc(100% - 160px)', overflowY: 'auto', fontFamily: "'Inter', sans-serif", fontSize: '11px' }}
+          style={{ position: 'absolute', top: '70px', left: panelLeft, zIndex: 1100, borderRadius: '10px', padding: '12px', width: '270px', maxHeight: 'calc(100% - 160px)', overflowY: 'auto', fontFamily: "'Inter', sans-serif", fontSize: '11px' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', paddingBottom: '5px' }}>
             <span style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -1851,7 +1823,7 @@ export default function QgisLinderosEditor({
           className="qgis-themed-card"
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
-          style={{ position: 'absolute', top: '70px', left: '20px', zIndex: 1100, borderRadius: '10px', padding: '12px', width: '250px', maxHeight: 'calc(100% - 160px)', overflowY: 'auto', fontFamily: "'Inter', sans-serif" }}
+          style={{ position: 'absolute', top: '70px', left: panelLeft, zIndex: 1100, borderRadius: '10px', padding: '12px', width: '250px', maxHeight: 'calc(100% - 160px)', overflowY: 'auto', fontFamily: "'Inter', sans-serif" }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', paddingBottom: '5px' }}>
             <span style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -2048,7 +2020,7 @@ export default function QgisLinderosEditor({
             className="qgis-themed-card"
             onPointerDown={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
-            style={{ position: 'absolute', bottom: '20px', left: '20px', zIndex: 1100, borderRadius: '10px', width: '520px', maxWidth: '92vw', maxHeight: '360px', display: 'flex', flexDirection: 'column', fontFamily: "'Inter', sans-serif" }}
+            style={{ position: 'absolute', bottom: '20px', left: panelLeft, zIndex: 1100, borderRadius: '10px', width: '520px', maxWidth: '92vw', maxHeight: '360px', display: 'flex', flexDirection: 'column', fontFamily: "'Inter', sans-serif" }}
           >
             <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--card-border, rgba(0,0,0,0.1))', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
               <div style={{ fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>

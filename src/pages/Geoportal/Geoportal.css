@@ -788,3 +788,92 @@ body.leaflet-dragging .leaflet-container .leaflet-marker-icon.qgis-poly-midpoint
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(12px);
 }
+
+/* ==========================================================================
+   Barra de edición QGIS vertical a la izquierda (plegable a solo iconos)
+   Debajo del botón de dibujo libre; la barra de abajo del mapa no cambia.
+   ========================================================================== */
+.qgis-vbar {
+  position: absolute;
+  top: 132px;
+  left: 14px;
+  z-index: 1000;
+  width: 172px;
+  padding: 6px;
+  border-radius: 12px;
+  font-family: 'Inter', sans-serif;
+  user-select: none;
+}
+.qgis-vbar.collapsed {
+  width: 50px;
+}
+.qgis-vbar-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.qgis-vbar-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0 5px 4px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--card-border, rgba(0, 0, 0, 0.1));
+  font-size: 11px;
+  font-weight: 700;
+  color: #a16207;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.qgis-vbar.collapsed .qgis-vbar-head {
+  flex-direction: column;
+  padding: 0 0 4px;
+}
+.qgis-vbar-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+}
+.qgis-vbar-icon:hover {
+  background: rgba(148, 163, 184, 0.2);
+  color: var(--text-main, #0f172a);
+}
+.qgis-vbar .qgis-bar-btn {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 5px 8px;
+  gap: 7px;
+}
+.qgis-vbar .qgis-vbar-tools > div[style*="relative"] {
+  width: 100%;
+}
+.qgis-vbar .qgis-dock-row {
+  display: flex;
+  gap: 3px;
+}
+.qgis-vbar .qgis-dock-row .qgis-bar-btn {
+  flex: 1;
+  justify-content: center;
+}
+.qgis-vbar .qgis-sep {
+  width: 100% !important;
+  height: 1px;
+  margin: 2px 0 !important;
+}
+.qgis-vbar.collapsed .qgis-bar-btn {
+  justify-content: center;
+  padding: 6px;
+}
+.qgis-vbar.collapsed .qgis-btn-label {
+  display: none !important;
+}
+.qgis-vbar.collapsed .qgis-dock-row {
+  flex-direction: column;
+}
