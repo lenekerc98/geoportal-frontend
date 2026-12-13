@@ -6,11 +6,12 @@ import { ensurePredioPopup } from '../../utils/popupHtml';
 /**
  * Capa de predios catastrales. El popup se crea al hacer clic (no al montar) para no
  * generar miles de nodos DOM. Clic: selecciona/deselecciona; con la herramienta QGIS
- * "Editar Vértices" activa, abre la edición; clic derecho: menú contextual.
+ * "Editar Vértices" activa, abre la edición; doble clic en modo edición con el puntero
+ * también la abre; clic derecho: menú contextual.
  */
 export default function PrediosLayer({
   data, layerKey, geoJsonRef, style, setSelectedPredioId, onContextMenu,
-  qgisVertexToolActiveRef, quickVertexEditRef, isMapActionActiveRef, mapRef, activePredioLayerRef,
+  qgisVertexToolActiveRef, qgisActiveToolRef, quickVertexEditRef, isMapActionActiveRef, mapRef, activePredioLayerRef,
 }) {
   return (
     <GeoJSON
@@ -77,7 +78,20 @@ export default function PrediosLayer({
             });
           });
 
-          layer.on('contextmenu', (e) => {
+          // Doble clic en modo edición QGIS con el puntero: editar los vértices del predio
+        layer.on('dblclick', (e) => {
+          // Con "Vértices" el primer clic ya abre la edición; el doble clic aplica al puntero "Mover"
+          if (qgisActiveToolRef?.current !== 'select') return;
+          if (feature.properties.isOffline || !quickVertexEditRef.current) return;
+          L.DomEvent.stopPropagation(e); // que el mapa no haga zoom con el doble clic
+          if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+          if (layer.closePopup) {
+            try { layer.closePopup(); } catch { /* sin popup abierto */ }
+          }
+          quickVertexEditRef.current(feature);
+        });
+
+        layer.on('contextmenu', (e) => {
             if (isMapActionActiveRef.current) {
               if (mapRef.current) {
                 mapRef.current.fire('contextmenu', e);

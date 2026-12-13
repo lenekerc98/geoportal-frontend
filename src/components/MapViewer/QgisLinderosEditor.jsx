@@ -1200,6 +1200,14 @@ export default function QgisLinderosEditor({
                 L.DomEvent.stopPropagation(e);
                 setSelectedElement({ type: 'polygon', index: p.idx });
                 if (activeTool !== 'edit_vertex') setActiveTool('edit_vertex');
+              },
+              // Doble clic en modo edición: editar los vértices del polígono local
+              dblclick: (e) => {
+                if (!isEditing) return;
+                L.DomEvent.stopPropagation(e);
+                setDrawBuffer([]);
+                setSelectedElement({ type: 'polygon', index: p.idx });
+                setActiveTool('edit_vertex');
               }
             }}
           />

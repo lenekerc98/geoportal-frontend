@@ -1780,6 +1780,7 @@ export default function Geoportal() {
   // en modo edición y arranca directamente el editor de vértices sobre el mapa.
   // Al pulsar "Aplica y Volver a Ficha" el usuario guarda con el flujo normal (validaciones + historial).
   const qgisVertexToolActiveRef = useRef(false);
+  const qgisActiveToolRef = useRef(null); // herramienta activa del editor QGIS (null si no se está editando)
   const quickVertexEditRef = useRef(null);
   const handleQuickEditPredioVertices = (feature) => {
     if (!can('editar_predio')) { setToastMsg({ type: 'warning', title: 'Sin permiso', message: 'Tu rol no permite editar predios.' }); return; }
@@ -4020,7 +4021,7 @@ export default function Geoportal() {
             onUpdateTexts={setQgisTextoFeatures}
             prediosPolygons={qgisPrediosPolygons}
             onUpdatePredios={setQgisPrediosPolygons}
-            onActiveToolChange={(tool) => { qgisVertexToolActiveRef.current = tool === 'edit_vertex'; }}
+            onActiveToolChange={(tool) => { qgisVertexToolActiveRef.current = tool === 'edit_vertex'; qgisActiveToolRef.current = tool; }}
             layerName={qgisActiveLayerName}
             showLinderos={showLocalLinderos}
             showTexts={showLocalTexts}
@@ -4762,6 +4763,7 @@ export default function Geoportal() {
             setSelectedPredioId={setSelectedPredioId}
             onContextMenu={setFeatureContextMenu}
             qgisVertexToolActiveRef={qgisVertexToolActiveRef}
+            qgisActiveToolRef={qgisActiveToolRef}
             quickVertexEditRef={quickVertexEditRef}
             isMapActionActiveRef={isMapActionActiveRef}
             mapRef={mapRef}
