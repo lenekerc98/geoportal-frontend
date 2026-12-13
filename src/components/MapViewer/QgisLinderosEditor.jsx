@@ -246,6 +246,51 @@ const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring
   );
 });
 
+/**
+ * Input que responde al instante pero avisa al padre solo cuando el usuario deja de mover
+ * (o suelta / sale del campo). Evita redibujar todo el Geoportal decenas de veces por segundo
+ * mientras se arrastra un selector de color o un deslizador.
+ */
+const DeferredInput = memo(function DeferredInput({ value, onCommit, parse = (v) => v, delay = 150, ...rest }) {
+  const [local, setLocal] = useState(value);
+  const timerRef = useRef(null);
+  const pendingRef = useRef(null);
+  const commitRef = useRef(onCommit);
+  useEffect(() => { commitRef.current = onCommit; });
+
+  // Si el valor cambia desde fuera (deshacer, otra selección) y no hay nada pendiente, reflejarlo
+  useEffect(() => {
+    if (pendingRef.current === null) setLocal(value);
+  }, [value]);
+
+  const flush = useCallback(() => {
+    clearTimeout(timerRef.current);
+    if (pendingRef.current !== null) {
+      const v = pendingRef.current;
+      pendingRef.current = null;
+      commitRef.current(v);
+    }
+  }, []);
+
+  useEffect(() => () => flush(), [flush]);
+
+  return (
+    <input
+      {...rest}
+      value={local}
+      onChange={(e) => {
+        const v = parse(e.target.value);
+        setLocal(e.target.value);
+        pendingRef.current = v;
+        clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(flush, delay);
+      }}
+      onPointerUp={flush}
+      onBlur={flush}
+    />
+  );
+});
+
 export default function QgisLinderosEditor({
   isEditing = false,
   hideFloatingBar = false,
@@ -1203,26 +1248,26 @@ export default function QgisLinderosEditor({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
               <div>
                 <label style={{ display: 'block', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>Texto:</label>
-                <input type="text" value={textoFeatures[selectedElement.index]?.properties?.texto || ''} onChange={e => handleUpdateTextString(selectedElement.index, e.target.value)} className="input-dynamic" style={{ width: '100%', padding: '5px 7px', fontSize: '11px' }} />
+                <DeferredInput key={`txt-${selectedElement.index}`} delay={300} type="text" value={textoFeatures[selectedElement.index]?.properties?.texto || ''} onCommit={v => handleUpdateTextString(selectedElement.index, v)} className="input-dynamic" style={{ width: '100%', padding: '5px 7px', fontSize: '11px' }} />
               </div>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
                   <span>Ángulo (txtangle):</span>
                   <span style={{ color: '#0284c7', fontWeight: 700 }}>{textoFeatures[selectedElement.index]?.properties?.txtangle || 0}°</span>
                 </div>
-                <input type="range" min="-180" max="180" value={textoFeatures[selectedElement.index]?.properties?.txtangle || 0} onChange={e => handleUpdateTextAngle(selectedElement.index, parseFloat(e.target.value))} style={{ width: '100%', accentColor: '#0284c7' }} />
+                <DeferredInput key={`ang-${selectedElement.index}`} type="range" min="-180" max="180" parse={parseFloat} value={textoFeatures[selectedElement.index]?.properties?.txtangle || 0} onCommit={v => handleUpdateTextAngle(selectedElement.index, v)} style={{ width: '100%', accentColor: '#0284c7' }} />
               </div>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>
                   <span>Tamaño:</span>
                   <span style={{ color: '#0284c7', fontWeight: 700 }}>×{(textoFeatures[selectedElement.index]?._fontScale || 1).toFixed(2)}</span>
                 </div>
-                <input type="range" min="0.5" max="3" step="0.05" value={textoFeatures[selectedElement.index]?._fontScale || 1} onChange={e => handleUpdateTextStyle(selectedElement.index, { _fontScale: parseFloat(e.target.value) })} style={{ width: '100%', accentColor: '#0284c7' }} />
+                <DeferredInput key={`esc-${selectedElement.index}`} type="range" min="0.5" max="3" step="0.05" parse={parseFloat} value={textoFeatures[selectedElement.index]?._fontScale || 1} onCommit={v => handleUpdateTextStyle(selectedElement.index, { _fontScale: v })} style={{ width: '100%', accentColor: '#0284c7' }} />
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted, #64748b)' }}>
                   Color:
-                  <input type="color" value={textoFeatures[selectedElement.index]?._fontColor || '#0f172a'} onChange={e => handleUpdateTextStyle(selectedElement.index, { _fontColor: e.target.value })} style={{ width: '32px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
+                  <DeferredInput key={`col-${selectedElement.index}`} type="color" value={textoFeatures[selectedElement.index]?._fontColor || '#0f172a'} onCommit={v => handleUpdateTextStyle(selectedElement.index, { _fontColor: v })} style={{ width: '32px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-muted, #64748b)', cursor: 'pointer' }} title="Ocultar el punto (solo etiqueta), como 'Sin símbolos' en QGIS">
                   <input type="checkbox" checked={textoFeatures[selectedElement.index]?._hideSymbol ?? hideTextPoints} onChange={e => handleUpdateTextStyle(selectedElement.index, { _hideSymbol: e.target.checked })} />
@@ -1283,8 +1328,8 @@ export default function QgisLinderosEditor({
               <div>
                 <label style={{ display: 'block', color: 'var(--text-muted, #64748b)', marginBottom: '3px' }}>Color y Grosor:</label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <input type="color" value={linderosLines[selectedElement.index]?._style?.color || '#475569'} onChange={e => handleUpdateLineStyle(selectedElement.index, { color: e.target.value })} style={{ width: '32px', height: '24px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
-                  <input type="range" min="1" max="6" step="0.5" value={linderosLines[selectedElement.index]?._style?.weight || 2.5} onChange={e => handleUpdateLineStyle(selectedElement.index, { weight: parseFloat(e.target.value) })} style={{ flex: 1, accentColor: '#0284c7' }} />
+                  <DeferredInput key={`lcol-${selectedElement.index}`} type="color" value={linderosLines[selectedElement.index]?._style?.color || '#475569'} onCommit={v => handleUpdateLineStyle(selectedElement.index, { color: v })} style={{ width: '32px', height: '24px', border: 'none', background: 'transparent', cursor: 'pointer' }} />
+                  <DeferredInput key={`lw-${selectedElement.index}`} type="range" min="1" max="6" step="0.5" parse={parseFloat} value={linderosLines[selectedElement.index]?._style?.weight || 2.5} onCommit={v => handleUpdateLineStyle(selectedElement.index, { weight: v })} style={{ flex: 1, accentColor: '#0284c7' }} />
                 </div>
               </div>
               <button onClick={() => { pushHistory(); onUpdateLines(linderosLines.filter((_, i) => i !== selectedElement.index)); setSelectedElement(null); }} style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '5px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600, fontSize: '11px' }}>
