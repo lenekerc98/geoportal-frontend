@@ -672,6 +672,31 @@
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cline x1='12' y1='4' x2='12' y2='20' stroke='%230f172a' stroke-width='3'/%3E%3Cline x1='4' y1='12' x2='20' y2='12' stroke='%230f172a' stroke-width='3'/%3E%3Cline x1='12' y1='4' x2='12' y2='20' stroke='%23f59e0b' stroke-width='1.5'/%3E%3Cline x1='4' y1='12' x2='20' y2='12' stroke='%23f59e0b' stroke-width='1.5'/%3E%3Crect x='17' y='16' width='13' height='14' rx='3' fill='%230f172a' stroke='%23f59e0b' stroke-width='1.5'/%3E%3Ctext x='23.5' y='26.5' font-family='Arial' font-size='10' font-weight='bold' fill='%23ffffff' text-anchor='middle'%3ET%3C/text%3E%3C/svg%3E") 12 12, text !important;
 }
 
+/* Herramienta "Desplazar" del editor */
+.qgis-edit-cursor-pan,
+.qgis-edit-cursor-pan.leaflet-grab,
+.qgis-edit-cursor-pan .leaflet-interactive {
+  cursor: grab !important;
+}
+.qgis-edit-cursor-pan.leaflet-drag-target,
+.leaflet-dragging .qgis-edit-cursor-pan,
+.leaflet-dragging .qgis-edit-cursor-pan .leaflet-interactive {
+  cursor: grabbing !important;
+}
+
+/* Rectángulo de selección (Mover + arrastrar), verde con Shift = sumar */
+.qgis-select-box {
+  position: absolute;
+  z-index: 800;
+  border: 1.5px dashed #0284c7;
+  background: rgba(2, 132, 199, 0.12);
+  pointer-events: none;
+}
+.qgis-select-box.additive {
+  border-color: #16a34a;
+  background: rgba(22, 163, 74, 0.12);
+}
+
 .qgis-edit-cursor-move,
 .qgis-edit-cursor-move.leaflet-grab,
 .qgis-edit-cursor-move .leaflet-interactive {

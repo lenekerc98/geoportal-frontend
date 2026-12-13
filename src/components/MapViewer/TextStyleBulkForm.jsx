@@ -20,12 +20,14 @@ const textoLatLng = (tf) => {
  * Aplica un estilo a muchos textos a la vez. Función pura: devuelve la lista nueva.
  * opts: { scale, color, opacity, hideSymbol, buscar, reemplazar, usarTamano, usarColor, usarOpacidad, usarSimbolo }
  * bounds: L.LatLngBounds para limitar a lo visible, o null para todos.
+ * indices: Set de índices para limitar a una selección, o null para todos.
  */
-export function aplicarEstiloTextos(textoFeatures, opts, bounds = null) {
+export function aplicarEstiloTextos(textoFeatures, opts, bounds = null, indices = null) {
   const { buscar } = opts;
   const soloReemplazo = !opts.usarTamano && !opts.usarColor && !opts.usarOpacidad && !opts.usarSimbolo;
   let cambiados = 0;
-  const updated = textoFeatures.map(tf => {
+  const updated = textoFeatures.map((tf, i) => {
+    if (indices && !indices.has(i)) return tf;
     if (bounds) {
       const ll = textoLatLng(tf);
       if (!ll || !bounds.contains(ll)) return tf;
@@ -64,16 +66,18 @@ const valor = { color: '#0284c7', fontWeight: 700 };
  * Formulario de estilo masivo de textos (tamaño, opacidad, color, símbolo, buscar/reemplazar).
  * onApply(opts) recibe las opciones elegidas; quien lo usa decide a qué textos aplicarlas.
  */
-export default function TextStyleBulkForm({ textCount, onApply }) {
+export default function TextStyleBulkForm({ textCount, onApply, soloSeleccion = false }) {
   const [s, setS] = useState(ESTADO_INICIAL);
   const set = (patch) => setS(prev => ({ ...prev, ...patch }));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', fontSize: '11px' }}>
-      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-        <input type="checkbox" checked={s.onlyVisible} onChange={e => set({ onlyVisible: e.target.checked })} />
-        Solo los textos visibles en pantalla
-      </label>
+      {!soloSeleccion && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+          <input type="checkbox" checked={s.onlyVisible} onChange={e => set({ onlyVisible: e.target.checked })} />
+          Solo los textos visibles en pantalla
+        </label>
+      )}
 
       <div>
         <label style={lbl}>
@@ -114,10 +118,10 @@ export default function TextStyleBulkForm({ textCount, onApply }) {
 
       <button
         type="button"
-        onClick={() => onApply(s)}
+        onClick={() => onApply(soloSeleccion ? { ...s, onlyVisible: false } : s)}
         style={{ background: '#0284c7', color: '#fff', border: 'none', padding: '7px', borderRadius: '6px', cursor: 'pointer', fontWeight: 700, fontSize: '11.5px' }}
       >
-        Aplicar a {s.onlyVisible ? 'los visibles' : `${textCount} textos`}
+        Aplicar a {soloSeleccion ? `${textCount} texto(s) seleccionado(s)` : s.onlyVisible ? 'los visibles' : `${textCount} textos`}
       </button>
     </div>
   );
