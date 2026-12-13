@@ -3,7 +3,7 @@ import { API_URL } from '../../services/api';
 import { User, Plus, Edit, Trash2, ArrowLeft, Loader2, Save, X, Shield, Lock, CheckCircle, Sliders, Smartphone, RefreshCw, CheckCircle2, AlertTriangle, Building2, FolderGit2 } from 'lucide-react';
 import { confirmDelete, showSuccess, showError } from '../../utils/swal';
 import Swal from 'sweetalert2';
-import { PERMISSION_GROUPS, PERMISOS_VERSION } from '../../utils/permisos';
+import { PERMISSION_GROUPS, PERMISOS_VERSION, ALL_PERMISSION_KEYS, isSuperadminRole } from '../../utils/permisos';
 
 export default function Users() {
   const [activeTab, setActiveTab] = useState('users'); // 'users' | 'roles' | 'operadores'
@@ -807,7 +807,11 @@ export default function Users() {
             const activeRole = roles.find(r => r.id_rol === Number(selectedRoleId)) || roles[0];
             if (!activeRole) return null;
 
-            const rolePerms = editingRolePermissions[activeRole.id_rol] || {};
+            // El Superadministrador siempre tiene acceso total: se muestra todo marcado y no se edita.
+            const esRolSuper = isSuperadminRole(activeRole.nombre);
+            const rolePerms = esRolSuper
+              ? Object.fromEntries(ALL_PERMISSION_KEYS.map(k => [k, true]))
+              : (editingRolePermissions[activeRole.id_rol] || {});
             const isSaving = savingRole === activeRole.id_rol;
             const activePermsCount = availablePermissions.filter(p => !!rolePerms[p.key]).length;
 
@@ -870,6 +874,11 @@ export default function Users() {
                   <h4 style={{ margin: 0, fontSize: '14px', fontWeight: '700', color: 'var(--accent-color)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Sliders size={16} /> Permisos de Herramientas y Módulos:
                   </h4>
+                  {esRolSuper ? (
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                      Acceso total por definición (no editable)
+                    </span>
+                  ) : (
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <button
                       type="button"
@@ -886,6 +895,7 @@ export default function Users() {
                       Desmarcar Todos
                     </button>
                   </div>
+                  )}
                 </div>
 
                 {/* Grid de Permisos (2 columnas elegantes y espaciosas) */}
@@ -899,13 +909,13 @@ export default function Users() {
                     <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                       {g.label} <span style={{ fontWeight: 500, color: 'var(--text-muted)', textTransform: 'none' }}>({groupCount}/{g.items.length})</span>
                     </span>
-                    <button
+                    {!esRolSuper && <button
                       type="button"
                       onClick={() => handleGroupPermissions(activeRole.id_rol, g, !groupAllOn)}
                       style={{ padding: '4px 10px', fontSize: '11.5px', borderRadius: '6px', border: '1px solid var(--card-border)', background: 'transparent', color: 'var(--accent-color)', cursor: 'pointer', fontWeight: 600 }}
                     >
                       {groupAllOn ? 'Desmarcar grupo' : 'Marcar grupo'}
-                    </button>
+                    </button>}
                   </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '10px' }}>
                   {g.items.map(p => {
@@ -921,7 +931,7 @@ export default function Users() {
                           borderRadius: '10px',
                           backgroundColor: isChecked ? 'rgba(59, 130, 246, 0.08)' : 'transparent',
                           border: `1px solid ${isChecked ? 'rgba(59, 130, 246, 0.35)' : 'var(--card-border)'}`,
-                          cursor: 'pointer',
+                          cursor: esRolSuper ? 'default' : 'pointer',
                           transition: 'all 0.2s ease',
                           boxShadow: isChecked ? '0 2px 6px rgba(59, 130, 246, 0.06)' : 'none'
                         }}
@@ -929,8 +939,9 @@ export default function Users() {
                         <input
                           type="checkbox"
                           checked={isChecked}
+                          disabled={esRolSuper}
                           onChange={() => handlePermissionToggle(activeRole.id_rol, p.key)}
-                          style={{ marginTop: '3px', width: '17px', height: '17px', cursor: 'pointer', accentColor: 'var(--accent-color)' }}
+                          style={{ marginTop: '3px', width: '17px', height: '17px', cursor: esRolSuper ? 'default' : 'pointer', accentColor: 'var(--accent-color)' }}
                         />
                         <div style={{ flex: 1 }}>
                           <span style={{ fontSize: '13.5px', fontWeight: '600', display: 'block', color: isChecked ? 'var(--accent-color)' : 'var(--text-main)' }}>
@@ -950,7 +961,7 @@ export default function Users() {
                 </div>
 
                 {/* Botón de Guardado */}
-                <div style={{ borderTop: '1px solid var(--card-border)', paddingTop: '20px', marginTop: '10px', display: 'flex', justifyContent: 'flex-end' }}>
+                {!esRolSuper && <div style={{ borderTop: '1px solid var(--card-border)', paddingTop: '20px', marginTop: '10px', display: 'flex', justifyContent: 'flex-end' }}>
                   <button
                     type="button"
                     onClick={() => handleSaveRolePermissions(activeRole.id_rol)}
@@ -961,7 +972,7 @@ export default function Users() {
                     {isSaving ? <Loader2 className="spin" size={18} /> : <Save size={18} />}
                     {isSaving ? 'Guardando Permisos...' : `Guardar Permisos (${getRoleDisplayName(activeRole.nombre)})`}
                   </button>
-                </div>
+                </div>}
               </div>
             );
           })()}
