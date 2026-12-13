@@ -34,7 +34,7 @@ import { cleanCadastralCode } from '../../utils/cadastralUtils';
 import './utils/mapSetup';
 import {
   ensurePredioPopup, buildPoligonoImportadoPopupHtml, buildVerticePopupHtml, buildReferenciaSqlPopupHtml,
-  buildCapaAdicionalPopupHtml, buildCapaTemporalPopupHtml, buildOrtofotoPopupHtml,
+  buildCapaTemporalPopupHtml, buildOrtofotoPopupHtml,
 } from './utils/popupHtml';
 
 import InteractiveZoomHandler from './components/Map/InteractiveZoomHandler';
@@ -57,12 +57,14 @@ import DrawingToolsPanel from './components/Toolbars/DrawingToolsPanel';
 import PolygonDrawBar from './components/Toolbars/PolygonDrawBar';
 import VertexEditBar from './components/Toolbars/VertexEditBar';
 import useOfflineSync from './hooks/useOfflineSync';
+import useCapasAdicionales from './hooks/useCapasAdicionales';
 import GdalTaskTracker from './components/Map/GdalTaskTracker';
 import ReporteCodigoModal from './components/Modals/ReporteCodigoModal';
 import ConfirmarReporteModal from './components/Modals/ConfirmarReporteModal';
 import { computeFreeFeatureStats } from './utils/dibujoGeometria';
 import { exportFeatureToShapefile, exportFeatureToCAD } from './services/exportDibujo';
 import OfflineStatusBadge from './components/Map/OfflineStatusBadge';
+import CapaAdicionalLayer from './components/Map/CapaAdicionalLayer';
 import { usePermisos } from '../../utils/permisos';
 
 export default function Geoportal() {
@@ -128,8 +130,14 @@ export default function Geoportal() {
   const [activeTableData, setActiveTableData] = useState(null);
 
   // Custom Layers State
-  const [capasAdicionales, setCapasAdicionales] = useState([]);
-  const [activeCapasAdicionales, setActiveCapasAdicionales] = useState({});
+  const {
+    capasAdicionales, activeCapasAdicionales,
+    geoJsonCacheAdicionales, setGeoJsonCacheAdicionales, expandedCapasAdicionales,
+    layerStyles, featureStylesRevision, getFeatureCustomStyle,
+    handleUpdateFeatureStyle, handleResetFeatureStyle, handleUpdateLayerStyle,
+    fetchCapasAdicionales, toggleCapaAdicional, toggleExpandCapaAdicional,
+    handleShowAllCapasAdicionales, handleHideAllCapasAdicionales,
+  } = useCapasAdicionales({ authToken });
   const [temporalLayers, setTemporalLayers] = useState([]);
   const [activeTemporalLayers, setActiveTemporalLayers] = useState({});
 
@@ -143,119 +151,9 @@ export default function Geoportal() {
   const [showLocalLinderos, setShowLocalLinderos] = useState(true);
   const [showLocalTexts, setShowLocalTexts] = useState(true);
   const [showLocalLinderosTable, setShowLocalLinderosTable] = useState(false);
-  const [layerStyles, setLayerStyles] = useState({});
   const [shapefileInitialType, setShapefileInitialType] = useState('catastro_base');
   const [activeStylePopover, setActiveStylePopover] = useState(null);
-  const [featureStyles, setFeatureStyles] = useState(() => {
-    try {
-      const saved = localStorage.getItem('catastro_feature_styles');
-      return saved ? JSON.parse(saved) : {};
-    } catch (e) {
-      return {};
-    }
-  });
-  const [featureStylesRevision, setFeatureStylesRevision] = useState(0);
   const [activeFeatureStylePopover, setActiveFeatureStylePopover] = useState(null);
-
-  const getFeatureCustomStyle = (capaTabla, featId, feature) => {
-    const key1 = `${capaTabla}_${featId}`;
-    const key2 = String(featId);
-    if (featureStyles[key1]) return featureStyles[key1];
-    if (featureStyles[key2]) return featureStyles[key2];
-    if (feature?.properties?._estilo) return feature.properties._estilo;
-    if (feature?.properties?.color) {
-      return {
-        color: feature.properties.color,
-        borderColor: feature.properties.borde_color || feature.properties.color,
-        opacidad: feature.properties.opacidad
-      };
-    }
-    return null;
-  };
-
-  const handleUpdateFeatureStyle = async (capaTabla, featId, newStyle) => {
-    const featKey = `${capaTabla}_${featId}`;
-    setFeatureStyles(prev => {
-      const current = prev[featKey] || prev[String(featId)] || {};
-      const updated = {
-        ...prev,
-        [featKey]: {
-          ...current,
-          ...newStyle
-        }
-      };
-      try {
-        localStorage.setItem('catastro_feature_styles', JSON.stringify(updated));
-      } catch (e) { }
-      return updated;
-    });
-    setFeatureStylesRevision(r => r + 1);
-
-    if (featId && (typeof featId === 'number' || !isNaN(Number(featId)))) {
-      try {
-        await fetch(`${API_URL}/api/gis/elemento-adicional/${featId}/estilo`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          },
-          body: JSON.stringify(newStyle)
-        });
-      } catch (err) {
-        console.warn("No se pudo persistir el estilo individual en backend:", err);
-      }
-    }
-  };
-
-  const handleResetFeatureStyle = async (capaTabla, featId) => {
-    const featKey = `${capaTabla}_${featId}`;
-    setFeatureStyles(prev => {
-      const next = { ...prev };
-      delete next[featKey];
-      delete next[String(featId)];
-      try {
-        localStorage.setItem('catastro_feature_styles', JSON.stringify(next));
-      } catch (e) { }
-      return next;
-    });
-    setFeatureStylesRevision(r => r + 1);
-
-    if (featId && (typeof featId === 'number' || !isNaN(Number(featId)))) {
-      try {
-        await fetch(`${API_URL}/api/gis/elemento-adicional/${featId}/estilo`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${authToken}`
-          }
-        });
-      } catch (err) {
-        console.warn("No se pudo resetear el estilo individual en backend:", err);
-      }
-    }
-  };
-
-  const handleUpdateLayerStyle = async (tabla_db, newStyle) => {
-    setLayerStyles(prev => ({
-      ...prev,
-      [tabla_db]: {
-        ...(prev[tabla_db] || {}),
-        ...newStyle
-      }
-    }));
-
-    try {
-      await fetch(`${API_URL}/api/gis/capas-adicionales/${tabla_db}/estilo`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${authToken}`
-        },
-        body: JSON.stringify(newStyle)
-      });
-    } catch (err) {
-      console.warn("No se pudo persistir el estilo de la capa:", err);
-    }
-  };
 
   const handleAddTemporalLayer = async (geojson, name, classifiedData = null) => {
     const id = `temp_${Date.now()}`;
@@ -325,126 +223,8 @@ export default function Geoportal() {
       }
     }).catch(console.error);
   }, []);
-  const [geoJsonCacheAdicionales, setGeoJsonCacheAdicionales] = useState({});
   const [expandedPredios, setExpandedPredios] = useState(false);
-  const [expandedCapasAdicionales, setExpandedCapasAdicionales] = useState({});
   const [visibleCounts, setVisibleCounts] = useState({});
-
-  const toggleExpandCapaAdicional = async (tabla_db) => {
-    const isExp = !!expandedCapasAdicionales[tabla_db];
-    setExpandedCapasAdicionales(prev => ({
-      ...prev,
-      [tabla_db]: !isExp
-    }));
-
-    if (!isExp && !geoJsonCacheAdicionales[tabla_db]) {
-      try {
-        const res = await fetch(`${API_URL}/api/gis/capa-adicional/${tabla_db}`, {
-          headers: { 'Authorization': `Bearer ${authToken}` }
-        });
-        if (res.ok) {
-          const geojson = await res.json();
-          if (geojson && (geojson.type === 'FeatureCollection' || geojson.type === 'Feature')) {
-            setGeoJsonCacheAdicionales(prev => ({
-              ...prev,
-              [tabla_db]: geojson
-            }));
-            const loadedStyles = {};
-            geojson.features?.forEach(feat => {
-              if (feat.properties?._estilo) {
-                const fId = feat.properties.id ?? feat.id;
-                if (fId) {
-                  loadedStyles[`${tabla_db}_${fId}`] = feat.properties._estilo;
-                }
-              }
-            });
-            if (Object.keys(loadedStyles).length > 0) {
-              setFeatureStyles(prev => ({ ...loadedStyles, ...prev }));
-            }
-          }
-        }
-      } catch (err) {
-        console.error("Error fetching capa adicional GeoJSON on expand", err);
-      }
-    }
-  };
-
-  const fetchCapasAdicionales = async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/gis/capas-adicionales`, {
-        headers: { 'Authorization': `Bearer ${authToken}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setCapasAdicionales(data);
-        const styles = {};
-        data.forEach(c => {
-          styles[c.tabla_db] = {
-            color: c.color || (c.tipo_capa === 'limite_cantonal' ? '#ef4444' : c.tipo_capa === 'limite_parroquial' ? '#06b6d4' : '#a855f7'),
-            borderColor: c.borde_color || (c.tipo_capa === 'limite_cantonal' ? '#b91c1c' : c.tipo_capa === 'limite_parroquial' ? '#0891b2' : '#7e22ce'),
-            opacity: c.opacidad !== undefined ? Number(c.opacidad) : 0.35,
-            weight: c.borde_grosor || 2
-          };
-        });
-        setLayerStyles(prev => ({ ...styles, ...prev }));
-      }
-    } catch (err) {
-      console.error("Error fetching capas adicionales", err);
-    }
-  };
-
-  useEffect(() => {
-    if (authToken) {
-      fetchCapasAdicionales();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authToken]);
-
-  const toggleCapaAdicional = async (tabla_db) => {
-    const isCurrentlyActive = activeCapasAdicionales[tabla_db];
-
-    setActiveCapasAdicionales(prev => ({
-      ...prev,
-      [tabla_db]: !isCurrentlyActive
-    }));
-
-    if (!isCurrentlyActive && !geoJsonCacheAdicionales[tabla_db]) {
-      try {
-        const res = await fetch(`${API_URL}/api/gis/capa-adicional/${tabla_db}`, {
-          headers: { 'Authorization': `Bearer ${authToken}` }
-        });
-        if (res.ok) {
-          const geojson = await res.json();
-          if (geojson && (geojson.type === 'FeatureCollection' || geojson.type === 'Feature')) {
-            setGeoJsonCacheAdicionales(prev => ({
-              ...prev,
-              [tabla_db]: geojson
-            }));
-            const loadedStyles = {};
-            geojson.features?.forEach(feat => {
-              if (feat.properties?._estilo) {
-                const fId = feat.properties.id ?? feat.id;
-                if (fId) {
-                  loadedStyles[`${tabla_db}_${fId}`] = feat.properties._estilo;
-                }
-              }
-            });
-            if (Object.keys(loadedStyles).length > 0) {
-              setFeatureStyles(prev => ({ ...loadedStyles, ...prev }));
-            }
-          } else {
-            console.error("Invalid GeoJSON returned:", geojson);
-            setActiveCapasAdicionales(prev => ({ ...prev, [tabla_db]: false }));
-          }
-        } else {
-          setActiveCapasAdicionales(prev => ({ ...prev, [tabla_db]: false }));
-        }
-      } catch (err) {
-        console.error("Error fetching capa adicional GeoJSON", err);
-        setActiveCapasAdicionales(prev => ({ ...prev, [tabla_db]: false }));
-      }
-    }
-  };
 
   const [collapsedCategories, setCollapsedCategories] = useState({
     vectores: false,
@@ -1238,34 +1018,6 @@ export default function Geoportal() {
     if (showPredios) setShowPredios(false);
     if (showLineas) toggleLineas();
     if (showVertices) toggleVertices();
-  };
-
-  // Operaciones de Grupo Capas Adicionales
-  const handleShowAllCapasAdicionales = async () => {
-    const updates = {};
-    for (const c of capasAdicionales) {
-      updates[c.tabla_db] = true;
-      if (!geoJsonCacheAdicionales[c.tabla_db]) {
-        try {
-          const res = await fetch(`${API_URL}/api/gis/capa-adicional/${c.tabla_db}`, {
-            headers: { 'Authorization': `Bearer ${authToken}` }
-          });
-          if (res.ok) {
-            const gj = await res.json();
-            setGeoJsonCacheAdicionales(prev => ({ ...prev, [c.tabla_db]: gj }));
-          }
-        } catch (e) {
-          console.error(e);
-        }
-      }
-    }
-    setActiveCapasAdicionales(prev => ({ ...prev, ...updates }));
-  };
-
-  const handleHideAllCapasAdicionales = () => {
-    const updates = {};
-    capasAdicionales.forEach(c => { updates[c.tabla_db] = false; });
-    setActiveCapasAdicionales(updates);
   };
 
   // Operaciones de Grupo Capas Temporales
@@ -5466,155 +5218,26 @@ export default function Geoportal() {
         )}
 
         {/* VECTOR: Capas Adicionales y Límites Dinámicos */}
-        {capasAdicionales.map(capa => {
-          if (activeCapasAdicionales[capa.tabla_db] && geoJsonCacheAdicionales[capa.tabla_db]) {
-            const getFeatId = (f, l) => {
-              if (!f) return l?._leaflet_id;
-              const p = f.properties || {};
-              return p.id ?? f.id ?? p.OBJECTID ?? p.objectid ?? p.ObjectId ?? p.gid ?? p.fid ?? p.FID ?? p.cod_catastral ?? p.COD_CATASTRAL ?? p.clave_cata ?? p.CLAVE_CATA ?? p.codigo ?? p.CODIGO ?? l?._leaflet_id;
-            };
-
-            const st = layerStyles[capa.tabla_db] || {};
-            const fColor = st.color || capa.color || (capa.tipo_capa === 'limite_cantonal' ? '#ef4444' : capa.tipo_capa === 'limite_parroquial' ? '#06b6d4' : '#a855f7');
-            const bColor = st.borderColor || capa.borde_color || fColor;
-            const fOp = st.opacity !== undefined ? Number(st.opacity) : (capa.opacidad !== undefined ? Number(capa.opacidad) : 0.35);
-            const bWeight = st.weight || capa.borde_grosor || (capa.tipo_capa?.startsWith('limite') ? 3 : 2);
-
-            return (
-              <GeoJSON
-                key={`${capa.tabla_db}-${fColor}-${fOp}-${bColor}-${bWeight}-${hiddenFeatureIds.length}-${featureStylesRevision}`}
-                data={geoJsonCacheAdicionales[capa.tabla_db]}
-                filter={(f) => {
-                  const featId = getFeatId(f);
-                  return !hiddenFeatureSet.has(String(featId));
-                }}
-                style={(feature) => {
-                  const featId = getFeatId(feature);
-                  const featCustomStyle = getFeatureCustomStyle(capa.tabla_db, featId, feature);
-                  const polyColor = featCustomStyle?.color || fColor;
-                  const polyBorderColor = featCustomStyle?.borderColor || featCustomStyle?.color || bColor;
-                  const polyOpacity = featCustomStyle?.opacidad !== undefined
-                    ? Number(featCustomStyle.opacidad)
-                    : (featCustomStyle?.opacity !== undefined ? Number(featCustomStyle.opacity) : fOp);
-                  const polyWeight = featCustomStyle?.borde_grosor || featCustomStyle?.weight || bWeight;
-
-                  const isSelected = featId && String(selectedPredioId) === String(featId);
-                  return {
-                    color: isSelected ? '#00ffff' : polyBorderColor,
-                    weight: isSelected ? 4.5 : polyWeight,
-                    fillColor: isSelected ? '#00ffff' : polyColor,
-                    fillOpacity: isSelected ? 0.6 : polyOpacity
-                  };
-                }}
-                pointToLayer={(feature, latlng) => {
-                  const featId = getFeatId(feature);
-                  const featCustomStyle = getFeatureCustomStyle(capa.tabla_db, featId, feature);
-                  const polyColor = featCustomStyle?.color || fColor;
-                  const polyBorderColor = featCustomStyle?.borderColor || featCustomStyle?.color || bColor;
-                  const polyOpacity = featCustomStyle?.opacidad !== undefined
-                    ? Number(featCustomStyle.opacidad)
-                    : (featCustomStyle?.opacity !== undefined ? Number(featCustomStyle.opacity) : fOp);
-
-                  const isSelected = featId && String(selectedPredioId) === String(featId);
-                  return L.circleMarker(latlng, {
-                    radius: isSelected ? 8 : 5,
-                    fillColor: isSelected ? "#00ffff" : polyColor,
-                    color: polyBorderColor,
-                    weight: 1.5,
-                    opacity: 1,
-                    fillOpacity: Math.min(1, polyOpacity + 0.3)
-                  });
-                }}
-                onEachFeature={(feature, layer) => {
-                  const featId = getFeatId(feature, layer);
-                  const featCustomStyle = getFeatureCustomStyle(capa.tabla_db, featId, feature);
-                  const polyColor = featCustomStyle?.color || fColor;
-                  const polyBorderColor = featCustomStyle?.borderColor || featCustomStyle?.color || bColor;
-                  const polyOpacity = featCustomStyle?.opacidad !== undefined
-                    ? Number(featCustomStyle.opacidad)
-                    : (featCustomStyle?.opacity !== undefined ? Number(featCustomStyle.opacity) : fOp);
-                  const polyWeight = featCustomStyle?.borde_grosor || featCustomStyle?.weight || bWeight;
-
-                  layer._originalColor = polyColor;
-                  layer._originalBorder = polyBorderColor;
-                  layer._originalOpacity = polyOpacity;
-                  layer._originalWeight = polyWeight;
-                  try {
-                    Object.defineProperty(feature, '_layer', { value: layer, writable: true, configurable: true });
-                  } catch (e) {
-                    feature._layer = layer;
-                  }
-
-                  if (feature.properties) {
-                    layer.bindPopup(buildCapaAdicionalPopupHtml(feature, capa, getFeatureDisplayName(feature)));
-                  }
-
-                  const handleHighlight = (e) => {
-                    if (isMapActionActiveRef.current) {
-                      if (mapRef.current) {
-                        try { mapRef.current.closePopup(); } catch (err) { }
-                        mapRef.current.fire('click', e);
-                      }
-                      return;
-                    }
-                    const featId = getFeatId(feature, layer);
-                    if (activePredioLayerRef.current && activePredioLayerRef.current !== layer) {
-                      try {
-                        const prevColor = activePredioLayerRef.current._originalColor || '#a855f7';
-                        const prevBorder = activePredioLayerRef.current._originalBorder || prevColor;
-                        const prevOp = activePredioLayerRef.current._originalOpacity !== undefined ? activePredioLayerRef.current._originalOpacity : 0.35;
-                        const prevWeight = activePredioLayerRef.current._originalWeight || 2;
-                        activePredioLayerRef.current.setStyle({ color: prevBorder, weight: prevWeight, fillColor: prevColor, fillOpacity: prevOp });
-                      } catch (e) { }
-                    }
-                    layer.setStyle({ color: '#00ffff', weight: 4.5, fillColor: '#00ffff', fillOpacity: 0.6 });
-                    if (layer.bringToFront) layer.bringToFront();
-                    activePredioLayerRef.current = layer;
-                    setSelectedPredioId(featId);
-                  };
-
-                  layer.on('click', handleHighlight);
-                  layer.on('popupopen', handleHighlight);
-
-                  layer.on('popupclose', () => {
-                    try {
-                      const origColor = layer._originalColor || fColor;
-                      const origBorder = layer._originalBorder || bColor;
-                      const origOp = layer._originalOpacity !== undefined ? layer._originalOpacity : fOp;
-                      const origWeight = layer._originalWeight || bWeight;
-                      layer.setStyle({ color: origBorder, weight: origWeight, fillColor: origColor, fillOpacity: origOp });
-                      if (activePredioLayerRef.current === layer) {
-                        activePredioLayerRef.current = null;
-                      }
-                    } catch (e) { }
-                  });
-
-                  layer.on('contextmenu', (e) => {
-                    if (isMapActionActiveRef.current) {
-                      if (mapRef.current) {
-                        mapRef.current.fire('contextmenu', e);
-                      }
-                      return;
-                    }
-                    L.DomEvent.stopPropagation(e);
-                    const allFeats = geoJsonCacheAdicionales[capa.tabla_db]?.features || [];
-                    const featIdx = allFeats.indexOf(feature);
-                    setFeatureContextMenu({
-                      mouseX: e.originalEvent.clientX,
-                      mouseY: e.originalEvent.clientY,
-                      feature: feature,
-                      featureIndex: featIdx >= 0 ? featIdx : 0,
-                      type: 'generico',
-                      layerName: capa.nombre_capa,
-                      layerType: capa.tabla_db
-                    });
-                  });
-                }}
-              />
-            );
-          }
-          return null;
-        })}
+        {capasAdicionales.map(capa => (
+          activeCapasAdicionales[capa.tabla_db] && geoJsonCacheAdicionales[capa.tabla_db] ? (
+            <CapaAdicionalLayer
+              key={capa.tabla_db}
+              capa={capa}
+              data={geoJsonCacheAdicionales[capa.tabla_db]}
+              layerStyle={layerStyles[capa.tabla_db]}
+              hiddenFeatureSet={hiddenFeatureSet}
+              hiddenCount={hiddenFeatureIds.length}
+              featureStylesRevision={featureStylesRevision}
+              getFeatureCustomStyle={getFeatureCustomStyle}
+              selectedPredioId={selectedPredioId}
+              onSelect={setSelectedPredioId}
+              onContextMenu={setFeatureContextMenu}
+              isMapActionActiveRef={isMapActionActiveRef}
+              mapRef={mapRef}
+              activePredioLayerRef={activePredioLayerRef}
+            />
+          ) : null
+        ))}
 
         {/* VECTOR: Capas Temporales (Local) */}
         {temporalLayers.map(capa => {
