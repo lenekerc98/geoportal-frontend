@@ -457,6 +457,8 @@ export default function QgisLinderosEditor({
   externalSelectable = [], // capas de la BD visibles: [{ key, singular, plural, features }]
   selectFeatureRef = null, // el Geoportal llama selectFeatureRef.current(layer, feature, shift) al hacer clic
   onEditExternalPredio = null,
+  bajasPendientes = null, // predios de la BD marcados para baja (entran en el historial Ctrl+Z)
+  onUpdateBajas = null,
   onDeleteExternal = null // Supr sobre elementos de la BD: el Geoportal los marca para baja al guardar
 }) {
   const map = useMap();
@@ -542,12 +544,13 @@ export default function QgisLinderosEditor({
     undoStackRef.current.push({
       lines: linderosLines,
       texts: textoFeatures,
-      polygons: prediosPolygons
+      polygons: prediosPolygons,
+      bajas: bajasPendientes
     });
     if (undoStackRef.current.length > 40) undoStackRef.current.shift();
     redoStackRef.current = [];
     setHistoryCounts({ undo: undoStackRef.current.length, redo: 0 });
-  }, [linderosLines, textoFeatures, prediosPolygons]);
+  }, [linderosLines, textoFeatures, prediosPolygons, bajasPendientes]);
 
   const handleUndo = useCallback(() => {
     if (isEditing && (activeTool === 'draw_line' || activeTool === 'draw_poly') && drawBuffer.length > 0) {
@@ -555,31 +558,33 @@ export default function QgisLinderosEditor({
       return;
     }
     if (undoStackRef.current.length > 0) {
-      redoStackRef.current.push({ lines: linderosLines, texts: textoFeatures, polygons: prediosPolygons });
+      redoStackRef.current.push({ lines: linderosLines, texts: textoFeatures, polygons: prediosPolygons, bajas: bajasPendientes });
       const prevSnap = undoStackRef.current.pop();
       if (onUpdateLines) onUpdateLines(prevSnap.lines);
       if (onUpdateTexts) onUpdateTexts(prevSnap.texts);
       if (onUpdatePredios) onUpdatePredios(prevSnap.polygons);
+      if (onUpdateBajas && prevSnap.bajas && prevSnap.bajas !== bajasPendientes) onUpdateBajas(prevSnap.bajas);
       setSelectedElement(null);
       setMultiSel(SEL_VACIA);
       setHistoryCounts({ undo: undoStackRef.current.length, redo: redoStackRef.current.length });
       Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: '↶ Acción deshecha (Ctrl+Z)', showConfirmButton: false, timer: 1200 });
     }
-  }, [isEditing, activeTool, drawBuffer.length, linderosLines, textoFeatures, prediosPolygons, onUpdateLines, onUpdateTexts, onUpdatePredios]);
+  }, [isEditing, activeTool, drawBuffer.length, linderosLines, textoFeatures, prediosPolygons, bajasPendientes, onUpdateLines, onUpdateTexts, onUpdatePredios, onUpdateBajas]);
 
   const handleRedo = useCallback(() => {
     if (redoStackRef.current.length > 0) {
-      undoStackRef.current.push({ lines: linderosLines, texts: textoFeatures, polygons: prediosPolygons });
+      undoStackRef.current.push({ lines: linderosLines, texts: textoFeatures, polygons: prediosPolygons, bajas: bajasPendientes });
       const nextSnap = redoStackRef.current.pop();
       if (onUpdateLines) onUpdateLines(nextSnap.lines);
       if (onUpdateTexts) onUpdateTexts(nextSnap.texts);
       if (onUpdatePredios) onUpdatePredios(nextSnap.polygons);
+      if (onUpdateBajas && nextSnap.bajas && nextSnap.bajas !== bajasPendientes) onUpdateBajas(nextSnap.bajas);
       setSelectedElement(null);
       setMultiSel(SEL_VACIA);
       setHistoryCounts({ undo: undoStackRef.current.length, redo: redoStackRef.current.length });
       Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: '↷ Acción rehacida (Ctrl+Y)', showConfirmButton: false, timer: 1200 });
     }
-  }, [linderosLines, textoFeatures, prediosPolygons, onUpdateLines, onUpdateTexts, onUpdatePredios]);
+  }, [linderosLines, textoFeatures, prediosPolygons, bajasPendientes, onUpdateLines, onUpdateTexts, onUpdatePredios, onUpdateBajas]);
 
   useEffect(() => {
     if (!isEditing || hideFloatingBar) return;
@@ -1221,18 +1226,19 @@ export default function QgisLinderosEditor({
     });
   };
 
-  // Supr / Eliminar: lo local se borra ya (Ctrl+Z lo deshace); lo de la BD lo marca el Geoportal
-  // para baja y se aplica al guardar la edición ("Descartar cambios" lo revierte).
+  // Supr / Eliminar: lo local se borra ya; lo de la BD lo marca el Geoportal para baja y se aplica
+  // al guardar la edición. Ctrl+Z deshace ambos ("Descartar cambios" también revierte las bajas).
   const handleDeleteSelection = () => {
     if (selCount === 0) return;
     const n = localSelCount;
+    // pushHistory guarda el estado de este render (antes del borrado), así que puede ir al final
+    const marcados = (selSets.ext.length > 0 && onDeleteExternal) ? (onDeleteExternal(selSets.ext) || 0) : 0;
+    if (n > 0 || marcados > 0) pushHistory();
     if (n > 0) {
-      pushHistory();
       if (selSets.texts.size && onUpdateTexts) onUpdateTexts(textoFeatures.filter((_, i) => !selSets.texts.has(i)));
       if (selSets.lines.size && onUpdateLines) onUpdateLines(linderosLines.filter((_, i) => !selSets.lines.has(i)));
       if (selSets.polygons.size && onUpdatePredios) onUpdatePredios(prediosPolygons.filter((_, i) => !selSets.polygons.has(i)));
     }
-    if (selSets.ext.length > 0 && onDeleteExternal) onDeleteExternal(selSets.ext);
     setMultiSel(SEL_VACIA);
     setSelectedElement(null);
     if (n > 0) {

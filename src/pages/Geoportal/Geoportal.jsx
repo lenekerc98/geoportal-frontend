@@ -512,6 +512,10 @@ export default function Geoportal() {
   // Predios de la BD borrados con Supr en el editor QGIS: ocultos en el mapa hasta que se
   // guarde la edición (baja lógica en la BD) o se descarten los cambios (vuelven a aparecer).
   const [qgisBajasPendientes, setQgisBajasPendientes] = useState([]);
+  const qgisBajasAplicadasRef = useRef(new Set()); // ids ya dados de baja: Ctrl+Z no los vuelve a marcar
+  const handleQgisUpdateBajas = useCallback((lista) => {
+    setQgisBajasPendientes((lista || []).filter(p => !qgisBajasAplicadasRef.current.has(String(p.id))));
+  }, []);
   const qgisBajaSet = useMemo(() => new Set(qgisBajasPendientes.map(p => String(p.id))), [qgisBajasPendientes]);
   const [loadingReferenciasSql, setLoadingReferenciasSql] = useState(false);
 
@@ -1880,7 +1884,7 @@ export default function Geoportal() {
       });
     }
     const avisos = [];
-    if (permitidos.length > 0) avisos.push(`${permitidos.length} predio(s) marcados para dar de baja. Se aplica al guardar (botón Guardar o al terminar la edición).`);
+    if (permitidos.length > 0) avisos.push(`${permitidos.length} predio(s) marcados para dar de baja. Se aplica al guardar (botón Guardar o al terminar la edición); Ctrl+Z lo deshace.`);
     if (predios.length > permitidos.length) avisos.push(`${predios.length - permitidos.length} predio(s) no: tu rol no permite dar de baja predios.`);
     if (otros > 0) avisos.push(`${otros} elemento(s) no se borran: los linderos y vértices de la BD se dan de baja junto con su predio y los puntos de referencia vienen de SQL Server.`);
     if (avisos.length) setToastMsg({ type: permitidos.length > 0 ? 'info' : 'warning', title: 'Borrado en la base de datos', message: avisos.join(' ') });
@@ -1910,6 +1914,7 @@ export default function Geoportal() {
     }
     if (okIds.length > 0) {
       const okSet = new Set(okIds.map(String));
+      okSet.forEach(id => qgisBajasAplicadasRef.current.add(id));
       const quitar = (prev, campo) => (prev?.features
         ? { ...prev, _key: Date.now(), features: prev.features.filter(f => !okSet.has(String(f.properties?.[campo]))) }
         : prev);
@@ -4120,6 +4125,8 @@ export default function Geoportal() {
             onCloseBar={() => requestSetQgisEditing(false)}
             onSaveLayer={guardarEdicionQgis}
             onDeleteExternal={handleQgisDeleteExternal}
+            bajasPendientes={qgisBajasPendientes}
+            onUpdateBajas={handleQgisUpdateBajas}
             linderosLines={qgisLinderosLines}
             onUpdateLines={setQgisLinderosLines}
             textoFeatures={qgisTextoFeatures}
