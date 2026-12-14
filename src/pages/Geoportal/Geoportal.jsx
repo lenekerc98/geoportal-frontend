@@ -4121,6 +4121,7 @@ export default function Geoportal() {
             hideFloatingBar={isDrawingPredio || isEditingPredioVertices}
             externalSelectable={qgisExternalSelectable}
             selectFeatureRef={qgisSelectFeatureRef}
+            onEditExternalPredio={(feature) => quickVertexEditRef.current?.(feature)}
             onStartUnifiedPolygonDraw={() => startUnifiedPolygonDrawing('qgis')}
             onOpenServerLayersPicker={handleOpenQgisServerLayersPicker}
             onToggleEditing={() => requestSetQgisEditing(!isQgisEditing)}

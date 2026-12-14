@@ -526,6 +526,7 @@ export default function QgisLinderosEditor({
   activeProyectoId = null,
   onChangeLayerName = null,
   externalSelectable = [], // capas de la BD visibles: [{ key, singular, plural, features }]
+  onEditExternalPredio = null, // abre la edición de vértices de un predio de la BD
   selectFeatureRef = null, // el Geoportal llama selectFeatureRef.current(layer, feature, shift) al hacer clic
   bajasPendientes = null, // predios de la BD marcados para baja (entran en el historial Ctrl+Z)
   onUpdateBajas = null,
@@ -1406,6 +1407,39 @@ export default function QgisLinderosEditor({
 
   selKeyRef.current = { count: selCount, clear: clearMultiSel, remove: handleDeleteSelection };
 
+  // Al pasar a "Vértices" con algo ya seleccionado: abrir la edición de ese elemento.
+  // Prioridad: polígono local, línea local, predio de la BD (o el predio de un lindero/vértice de la BD).
+  const editarVerticesDeSeleccion = () => {
+    const sel = multiSelRef.current;
+    if (sel.polygons.length > 0) {
+      const idx = sel.polygons[0];
+      setQgisSelContextMenu(null); setMultiSel(SEL_VACIA);
+      setSelectedElement({ type: 'polygon', index: idx });
+      return true;
+    }
+    if (sel.lines.length > 0) {
+      const idx = sel.lines[0];
+      setQgisSelContextMenu(null); setMultiSel(SEL_VACIA);
+      setSelectedElement({ type: 'line', index: idx });
+      return true;
+    }
+    if (onEditExternalPredio && sel.ext.length > 0) {
+      let predio = sel.ext.find(x => x.layer === 'predios')?.feature || null;
+      if (!predio) {
+        const hijo = sel.ext.find(x => x.layer === 'lineas' || x.layer === 'vertices');
+        const pid = hijo?.feature?.properties?.predio_id;
+        const capa = externalSelectable.find(l => l.key === 'predios');
+        if (pid != null && capa?.features) predio = capa.features.find(f => String(f.properties?.id) === String(pid)) || null;
+      }
+      if (predio && !predio.properties?.isOffline) {
+        setQgisSelContextMenu(null); setMultiSel(SEL_VACIA);
+        onEditExternalPredio(predio);
+        return true;
+      }
+    }
+    return false;
+  };
+
   // Clic en un elemento de una capa de la BD (lo llama el Geoportal); Shift suma o quita.
   // Si el elemento ya estaba seleccionado (p. ej. con el cuadro de selección) y se da clic izquierdo, abre su menú contextual (sin edición de vértices: eso es la herramienta Vértices).
   const seleccionarExterno = (layer, feature, additive, clickPos = null) => {
@@ -1727,7 +1761,8 @@ export default function QgisLinderosEditor({
                 setActiveTool(next);
                 setDrawBuffer([]);
                 setBaseOrigin(null);
-                if (next === 'edit_vertex') {
+                // Si ya hay algo seleccionado, editar eso directamente (sin pedir otro clic)
+                if (next === 'edit_vertex' && !editarVerticesDeSeleccion()) {
                   Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'Clic en un predio, polígono o línea para editar sus vértices', showConfirmButton: false, timer: 2200 });
                 }
               }}
@@ -1962,6 +1997,16 @@ export default function QgisLinderosEditor({
                   return;
                 }
                 setSelectedElement({ type: 'polygon', index: p.idx });
+              },
+              // Doble clic (Selección): editar los vértices del polígono, como ArcGIS
+              dblclick: (e) => {
+                if (!isEditing) return;
+                L.DomEvent.stopPropagation(e);
+                setDrawBuffer([]);
+                setQgisSelContextMenu(null);
+                setMultiSel(SEL_VACIA);
+                setSelectedElement({ type: 'polygon', index: p.idx });
+                setActiveTool('edit_vertex');
               }
             }}
           />
@@ -2023,6 +2068,14 @@ export default function QgisLinderosEditor({
         isEditing={isEditing}
         selectedLineIdx={selectedElement?.type === 'line' ? selectedElement.index : null}
         onSelectLine={canSelectGeometries ? (idx, e) => {
+          // 2.º clic de un doble clic con Selección: editar los vértices de la línea (como ArcGIS)
+          if (activeTool === 'select' && (e?.originalEvent?.detail || 0) >= 2) {
+            setQgisSelContextMenu(null);
+            setMultiSel(SEL_VACIA);
+            setSelectedElement({ type: 'line', index: idx });
+            setActiveTool('edit_vertex');
+            return;
+          }
           if (activeTool === 'select') {
             seleccionarElemento(
               'lines',

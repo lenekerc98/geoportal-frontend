@@ -34,6 +34,20 @@ export default function PrediosLayer({
           // Popup bajo demanda (lazy binding): evita 4,524 instancias DOM al montar
           layer.on('click', (e) => {
             const activeQgisTool = qgisActiveToolRef?.current;
+            const isDoubleClickSecondHit = (e.originalEvent?.detail || 0) >= 2;
+
+            // 2.º clic de un doble clic con Selección o Desplazar: editar los vértices del predio (como ArcGIS)
+            if (isDoubleClickSecondHit && (activeQgisTool === 'select' || activeQgisTool === 'pan') && quickVertexEditRef.current && !feature.properties.isOffline) {
+              L.DomEvent.stopPropagation(e);
+              if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+              if (layer.closePopup) {
+                try { layer.closePopup(); } catch { /* sin popup */ }
+              }
+              qgisSelectFeatureRef?.current?.(null);
+              quickVertexEditRef.current(feature);
+              return;
+            }
+
             // Herramienta QGIS "Vértices": abrir edición de vértices del predio (solo aquí; Selección no edita vértices)
             if (qgisVertexToolActiveRef.current && quickVertexEditRef.current && !feature.properties.isOffline) {
               L.DomEvent.stopPropagation(e);
@@ -91,6 +105,20 @@ export default function PrediosLayer({
               }
             });
           });
+
+        // Doble clic con Selección o Desplazar: editar los vértices del predio (y que el mapa no haga zoom)
+        layer.on('dblclick', (e) => {
+          const activeQgisTool = qgisActiveToolRef?.current;
+          if (activeQgisTool !== 'select' && activeQgisTool !== 'pan') return;
+          if (feature.properties.isOffline || !quickVertexEditRef.current) return;
+          L.DomEvent.stopPropagation(e);
+          if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+          if (layer.closePopup) {
+            try { layer.closePopup(); } catch { /* sin popup abierto */ }
+          }
+          qgisSelectFeatureRef?.current?.(null);
+          quickVertexEditRef.current(feature);
+        });
 
         layer.on('contextmenu', (e) => {
             if (isMapActionActiveRef.current) {
