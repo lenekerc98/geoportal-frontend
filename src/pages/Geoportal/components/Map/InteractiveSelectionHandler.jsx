@@ -23,6 +23,7 @@ export default function InteractiveSelectionHandler({ mode, freeDrawings, setSel
 
     let box = null;
     let startLatLng = null;
+    let startContainerPt = null;
 
     const onMouseDown = (e) => {
       if (e.originalEvent.button !== 0) return;
@@ -34,6 +35,7 @@ export default function InteractiveSelectionHandler({ mode, freeDrawings, setSel
       }
 
       startLatLng = e.latlng;
+      startContainerPt = e.containerPoint;
       box = L.rectangle([startLatLng, startLatLng], {
         color: '#22c55e',
         weight: 1,
@@ -59,11 +61,16 @@ export default function InteractiveSelectionHandler({ mode, freeDrawings, setSel
 
       if (box) {
         const bounds = box.getBounds();
+        const dragDistPx = (startContainerPt && e.containerPoint)
+          ? Math.hypot(e.containerPoint.x - startContainerPt.x, e.containerPoint.y - startContainerPt.y)
+          : 0;
         try { map.removeLayer(box); } catch (e) { }
         box = null;
         startLatLng = null;
+        startContainerPt = null;
 
-        if (!bounds.getNorthEast().equals(bounds.getSouthWest())) {
+        // Solo tratar como cuadro de selección si hubo arrastre real (>= 5px); un clic simple deja actuar al elemento seleccionado
+        if (dragDistPx >= 5 && !bounds.getNorthEast().equals(bounds.getSouthWest())) {
           const newSelected = [];
           freeDrawings.forEach(d => {
             const isInside = d.positions.some(pos => bounds.contains(pos));
@@ -76,7 +83,7 @@ export default function InteractiveSelectionHandler({ mode, freeDrawings, setSel
             }
             return newSelected;
           });
-        } else {
+        } else if (dragDistPx < 5) {
           if (!e.originalEvent.shiftKey && e.originalEvent.target === map.getContainer()) {
             setSelectedFeatureIds([]);
           }

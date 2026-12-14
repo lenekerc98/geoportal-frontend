@@ -88,19 +88,35 @@ const geomTocaRect = (b, geom) => {
     || (g.rings.length > 0 && poligonoTocaRect(b, g.rings));
 };
 
-// Resaltado de la selección múltiple (canvas, sin eventos) para no cargar el DOM
+// Resaltado de la selección múltiple (canvas con pointer-events: none para NO interceptar el 2.º clic de un dblclick sobre SVG)
 const SelectionHighlight = memo(function SelectionHighlight({ textPts, lineParts, extPts = [] }) {
-  const renderer = useMemo(() => L.canvas({ padding: 0.3 }), []);
+  const map = useMap();
+  const paneName = 'qgisSelectionHighlightPane';
+  const renderer = useMemo(() => {
+    if (map && !map.getPane(paneName)) {
+      const pane = map.createPane(paneName);
+      pane.style.zIndex = '455';
+      pane.style.pointerEvents = 'none';
+    }
+    return L.canvas({ padding: 0.3, pane: paneName });
+  }, [map]);
+
+  useEffect(() => {
+    if (renderer?._container) {
+      renderer._container.style.pointerEvents = 'none';
+    }
+  });
+
   return (
     <>
       {lineParts.map((pts, i) => (
-        <Polyline key={`sel-l-${i}`} positions={pts} renderer={renderer} interactive={false} pathOptions={{ color: '#f59e0b', weight: 6, opacity: 0.8 }} />
+        <Polyline key={`sel-l-${i}`} positions={pts} pane={paneName} renderer={renderer} interactive={false} pathOptions={{ color: '#f59e0b', weight: 6, opacity: 0.8 }} />
       ))}
       {extPts.map((ll, i) => (
-        <CircleMarker key={`sel-p-${i}`} center={ll} radius={8} renderer={renderer} interactive={false} pathOptions={{ color: '#f59e0b', weight: 3, fillOpacity: 0 }} />
+        <CircleMarker key={`sel-p-${i}`} center={ll} radius={8} pane={paneName} renderer={renderer} interactive={false} pathOptions={{ color: '#f59e0b', weight: 3, fillOpacity: 0 }} />
       ))}
       {textPts.map((ll, i) => (
-        <CircleMarker key={`sel-t-${i}`} center={ll} radius={6} renderer={renderer} interactive={false} pathOptions={{ color: '#b45309', weight: 1.5, fillColor: '#fbbf24', fillOpacity: 0.85 }} />
+        <CircleMarker key={`sel-t-${i}`} center={ll} radius={6} pane={paneName} renderer={renderer} interactive={false} pathOptions={{ color: '#b45309', weight: 1.5, fillColor: '#fbbf24', fillOpacity: 0.85 }} />
       ))}
     </>
   );
@@ -178,7 +194,7 @@ const MemoizedQgisTextMarker = memo(function MemoizedQgisTextMarker({
     click: (e) => {
       if (isEditing) {
         L.DomEvent.stopPropagation(e);
-        onSelect();
+        onSelect(e);
       }
     },
     dragend: (e) => onDragEnd(e)
@@ -506,6 +522,9 @@ export default function QgisLinderosEditor({
 
   // Selección múltiple con "Mover": clic en un elemento o rectángulo arrastrando (Shift suma)
   const [multiSel, setMultiSel] = useState(SEL_VACIA);
+  const multiSelRef = useRef(SEL_VACIA);
+  multiSelRef.current = multiSel;
+  const [qgisSelContextMenu, setQgisSelContextMenu] = useState(null);
   const [bulkScope, setBulkScope] = useState('all'); // estilo de textos: 'all' | 'selection'
   const [moveSelOnly, setMoveSelOnly] = useState(false); // punto base solo sobre la selección
   const activeToolRef = useRef('select');
@@ -739,7 +758,49 @@ export default function QgisLinderosEditor({
         return;
       }
 
-      if (activeTool === 'select' && selCount > 0 && !e.originalEvent?.shiftKey) clearMultiSel();
+      if (activeTool === 'select' && selCount > 0 && !e.originalEvent?.shiftKey) {
+        // Si el usuario seleccionó un punto/vértice/polígono con el cuadro y hace clic izquierdo sobre un vértice o punto seleccionado, abrir menú contextual de Edición de vértices
+        if (map && e.latlng) {
+          const clickPt = map.latLngToContainerPoint(e.latlng);
+          let bestHit = null;
+          let minD = 15;
+          const testVertex = (ll, hitMeta) => {
+            if (!ll || ll.length < 2) return;
+            const pt = map.latLngToContainerPoint(L.latLng(ll[0], ll[1]));
+            const d = clickPt.distanceTo(pt);
+            if (d <= minD) {
+              minD = d;
+              bestHit = { ...hitMeta, latLng: ll };
+            }
+          };
+          for (const ti of selSets.texts) {
+            const tf = textoFeatures[ti];
+            if (tf) testVertex(tf._latLng || coordToLatLng(tf.geometry?.coordinates), { scope: 'local', kind: 'texts', idx: ti });
+          }
+          for (const pi of selSets.polygons) {
+            const pf = prediosPolygons[pi];
+            if (pf) poligonoAnillosLatLng(pf).forEach(r => r.forEach(ll => testVertex(ll, { scope: 'local', kind: 'polygons', idx: pi })));
+          }
+          for (const li of selSets.lines) {
+            const lf = linderosLines[li];
+            if (lf) lineaPartesLatLng(lf).forEach(part => part.forEach(ll => testVertex(ll, { scope: 'local', kind: 'lines', idx: li })));
+          }
+          for (const x of selSets.ext) {
+            const g = geomPartesLatLng(x.feature?.geometry);
+            g.points.forEach(ll => testVertex(ll, { scope: 'ext', layer: x.layer, feature: x.feature }));
+            g.lines.forEach(part => part.forEach(ll => testVertex(ll, { scope: 'ext', layer: x.layer, feature: x.feature })));
+            g.rings.forEach(r => r.forEach(ll => testVertex(ll, { scope: 'ext', layer: x.layer, feature: x.feature })));
+          }
+          if (bestHit) {
+            const cx = Math.min((window.innerWidth || 1200) - 270, Math.max(12, e.originalEvent?.clientX ?? 320));
+            const cy = Math.min((window.innerHeight || 800) - 240, Math.max(12, e.originalEvent?.clientY ?? 220));
+            setQgisSelContextMenu({ x: cx, y: cy, ...bestHit });
+            return;
+          }
+        }
+        setQgisSelContextMenu(null);
+        clearMultiSel();
+      }
       if ((activeTool === 'select' || activeTool === 'edit_vertex') && selectedElement) {
         setSelectedElement(null);
       }
@@ -1216,8 +1277,43 @@ export default function QgisLinderosEditor({
     Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: sel ? `${localSelCount} elemento(s) desplazado(s)` : 'Elementos desplazados', showConfirmButton: false, timer: 1800 });
   };
 
-  // Seleccionar con clic (Shift suma o quita de la selección)
-  const seleccionarElemento = (kind, idx, additive) => {
+  // Abrir menú contextual flotante sobre elemento ya seleccionado (p. ej. tras cuadro de selección)
+  const openQgisSelMenu = useCallback((clickPos, meta) => {
+    const rawX = clickPos?.x ?? 320;
+    const rawY = clickPos?.y ?? 220;
+    const x = Math.min((window.innerWidth || 1200) - 270, Math.max(12, rawX));
+    const y = Math.min((window.innerHeight || 800) - 240, Math.max(12, rawY));
+    let latLng = meta.latLng || null;
+    if (!latLng && map && clickPos?.latlng) {
+      latLng = [clickPos.latlng.lat, clickPos.latlng.lng];
+    }
+    if (!latLng) {
+      if (meta.scope === 'local') {
+        if (meta.kind === 'texts' && textoFeatures[meta.idx]) {
+          const tf = textoFeatures[meta.idx];
+          latLng = tf._latLng || coordToLatLng(tf.geometry?.coordinates);
+        } else if (meta.kind === 'polygons' && prediosPolygons[meta.idx]) {
+          const r = poligonoAnillosLatLng(prediosPolygons[meta.idx])[0];
+          if (r?.length) latLng = r[0];
+        } else if (meta.kind === 'lines' && linderosLines[meta.idx]) {
+          const p = lineaPartesLatLng(linderosLines[meta.idx])[0];
+          if (p?.length) latLng = p[0];
+        }
+      } else if (meta.scope === 'ext' && meta.feature?.geometry) {
+        const g = geomPartesLatLng(meta.feature.geometry);
+        latLng = g.points[0] || g.lines[0]?.[0] || g.rings[0]?.[0] || null;
+      }
+    }
+    setQgisSelContextMenu({ x, y, ...meta, latLng });
+  }, [map, textoFeatures, prediosPolygons, linderosLines]);
+
+  // Seleccionar con clic (Shift suma o quita de la selección; clic izquierdo sobre elemento ya seleccionado abre menú contextual)
+  const seleccionarElemento = (kind, idx, additive, clickPos = null) => {
+    if (!additive && clickPos && multiSelRef.current[kind]?.includes(idx)) {
+      openQgisSelMenu(clickPos, { scope: 'local', kind, idx });
+      return;
+    }
+    setQgisSelContextMenu(null);
     setSelectedElement(null);
     setMultiSel(prev => {
       if (!additive) return { ...SEL_VACIA, [kind]: [idx] };
@@ -1256,9 +1352,15 @@ export default function QgisLinderosEditor({
 
   selKeyRef.current = { count: selCount, clear: clearMultiSel, remove: handleDeleteSelection };
 
-  // Clic en un elemento de una capa de la BD (lo llama el Geoportal); Shift suma o quita
-  const seleccionarExterno = (layer, feature, additive) => {
-    if (!feature) { clearMultiSel(); return; } // sin elemento: limpiar (p. ej. al abrir la edición de vértices)
+  // Clic en un elemento de una capa de la BD (lo llama el Geoportal); Shift suma o quita.
+  // Si el elemento ya estaba seleccionado (p. ej. con el cuadro de selección) y se da clic izquierdo, abre el menú contextual con "Edición de vértices".
+  const seleccionarExterno = (layer, feature, additive, clickPos = null) => {
+    if (!feature) { setQgisSelContextMenu(null); clearMultiSel(); return; } // sin elemento: limpiar (p. ej. al abrir la edición de vértices)
+    if (!additive && clickPos && multiSelRef.current.ext.some(x => x.feature === feature)) {
+      openQgisSelMenu(clickPos, { scope: 'ext', layer, feature });
+      return;
+    }
+    setQgisSelContextMenu(null);
     setSelectedElement(null);
     setMultiSel(prev => {
       if (!additive) return { ...SEL_VACIA, ext: [{ layer, feature }] };
@@ -1803,7 +1905,12 @@ export default function QgisLinderosEditor({
                 if (!canSelectGeometries) return;
                 L.DomEvent.stopPropagation(e);
                 if (activeTool === 'select') {
-                  seleccionarElemento('polygons', p.idx, e.originalEvent?.shiftKey);
+                  seleccionarElemento(
+                    'polygons',
+                    p.idx,
+                    e.originalEvent?.shiftKey,
+                    { x: e.originalEvent?.clientX ?? 320, y: e.originalEvent?.clientY ?? 220, latlng: e.latlng }
+                  );
                   return;
                 }
                 setSelectedElement({ type: 'polygon', index: p.idx });
@@ -1851,7 +1958,20 @@ export default function QgisLinderosEditor({
           fontSize={getZoomScaledFontPx(viewState.zoom, textFontScale * (t.sizeScale || 1))}
           fontColor={colorConOpacidad(t.fontColor, t.opacity)}
           isEditing={isEditing}
-          onSelect={() => { setMultiSel(SEL_VACIA); setSelectedElement({ type: 'text', index: t.idx }); }}
+          onSelect={(e) => {
+            if (activeTool === 'select') {
+              seleccionarElemento(
+                'texts',
+                t.idx,
+                e?.originalEvent?.shiftKey,
+                { x: e?.originalEvent?.clientX ?? 320, y: e?.originalEvent?.clientY ?? 220, latlng: e?.latlng }
+              );
+              return;
+            }
+            setQgisSelContextMenu(null);
+            setMultiSel(SEL_VACIA);
+            setSelectedElement({ type: 'text', index: t.idx });
+          }}
           onDragEnd={(e) => handleTextDrag(t.idx, e)}
         />
       ))}
@@ -1862,7 +1982,20 @@ export default function QgisLinderosEditor({
         visible={showLinderos}
         isEditing={isEditing}
         selectedLineIdx={selectedElement?.type === 'line' ? selectedElement.index : null}
-        onSelectLine={canSelectGeometries ? (idx) => { setMultiSel(SEL_VACIA); setSelectedElement({ type: 'line', index: idx }); } : null}
+        onSelectLine={canSelectGeometries ? (idx, e) => {
+          if (activeTool === 'select') {
+            seleccionarElemento(
+              'lines',
+              idx,
+              e?.originalEvent?.shiftKey,
+              { x: e?.originalEvent?.clientX ?? 320, y: e?.originalEvent?.clientY ?? 220, latlng: e?.latlng }
+            );
+            return;
+          }
+          setQgisSelContextMenu(null);
+          setMultiSel(SEL_VACIA);
+          setSelectedElement({ type: 'line', index: idx });
+        } : null}
       />
 
       {/* 5A-bis. RESALTADO DE LA SELECCIÓN MÚLTIPLE */}
@@ -2219,6 +2352,228 @@ export default function QgisLinderosEditor({
               )}
             </div>
           </div>
+        );
+      })()}
+
+      {/* 8. MENÚ CONTEXTUAL AL HACER CLIC IZQUIERDO SOBRE PUNTO / VÉRTICE / POLÍGONO SELECCIONADO */}
+      {isEditing && qgisSelContextMenu && (() => {
+        let utmX = null;
+        let utmY = null;
+        if (qgisSelContextMenu.latLng && qgisSelContextMenu.latLng.length >= 2) {
+          try {
+            const [easting, northing] = proj4('EPSG:4326', 'EPSG:32717', [qgisSelContextMenu.latLng[1], qgisSelContextMenu.latLng[0]]);
+            utmX = easting.toFixed(2);
+            utmY = northing.toFixed(2);
+          } catch (_) { /* ignore */ }
+        }
+        const labelMap = {
+          predios: 'Predio Catastral',
+          vertices: 'Punto / Vértice Catastral',
+          lineas: 'Lindero Catastral',
+          referencias: 'Punto de Referencia',
+          polygons: 'Polígono QGIS',
+          lines: 'Línea de Lindero',
+          texts: 'Punto de Texto / Rótulo'
+        };
+        const titleLabel = qgisSelContextMenu.scope === 'ext'
+          ? (labelMap[qgisSelContextMenu.layer] || 'Elemento Seleccionado')
+          : (labelMap[qgisSelContextMenu.kind] || 'Elemento Seleccionado');
+
+        const handleLaunchVertexEdit = () => {
+          const menu = qgisSelContextMenu;
+          setQgisSelContextMenu(null);
+          if (menu.scope === 'local') {
+            clearMultiSel();
+            if (menu.kind === 'polygons') {
+              setSelectedElement({ type: 'polygon', index: menu.idx });
+              setActiveTool('edit_vertex');
+            } else if (menu.kind === 'lines') {
+              setSelectedElement({ type: 'line', index: menu.idx });
+              setActiveTool('edit_vertex');
+            } else if (menu.kind === 'texts') {
+              setSelectedElement({ type: 'text', index: menu.idx });
+            }
+            return;
+          }
+          if (menu.scope === 'ext') {
+            let targetPredio = null;
+            if (menu.layer === 'predios') {
+              targetPredio = menu.feature;
+            } else if (menu.layer === 'vertices' || menu.layer === 'lineas') {
+              const predioId = menu.feature?.properties?.predio_id ?? menu.feature?.properties?.id_predio;
+              const prediosEntry = externalSelectable.find(l => l.key === 'predios');
+              if (predioId != null && prediosEntry?.features) {
+                targetPredio = prediosEntry.features.find(f => String(f.properties?.id) === String(predioId)) || null;
+              }
+              if (!targetPredio && selSets.ext.length > 0) {
+                const firstSelPredio = selSets.ext.find(x => x.layer === 'predios');
+                if (firstSelPredio) targetPredio = firstSelPredio.feature;
+              }
+            }
+            if (targetPredio && onEditExternalPredio) {
+              clearMultiSel();
+              onEditExternalPredio(targetPredio);
+            } else {
+              Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'info',
+                title: menu.layer === 'referencias'
+                  ? 'Este punto de referencia SQL es fijo; activa o selecciona un predio/polígono para editar vértices.'
+                  : 'Activa la capa Predios (Polígonos) para editar los vértices de este predio.',
+                showConfirmButton: false,
+                timer: 3000
+              });
+            }
+          }
+        };
+
+        return (
+          <>
+            <div
+              onClick={() => setQgisSelContextMenu(null)}
+              onContextMenu={(e) => { e.preventDefault(); setQgisSelContextMenu(null); }}
+              style={{ position: 'fixed', inset: 0, zIndex: 9998, background: 'transparent' }}
+            />
+            <div
+              className="qgis-themed-card"
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => e.stopPropagation()}
+              style={{
+                position: 'fixed',
+                left: `${qgisSelContextMenu.x}px`,
+                top: `${qgisSelContextMenu.y}px`,
+                zIndex: 9999,
+                width: '252px',
+                borderRadius: '12px',
+                padding: '10px',
+                boxShadow: '0 14px 34px rgba(15, 23, 42, 0.24)',
+                border: '1px solid var(--card-border, rgba(148, 163, 184, 0.35))',
+                fontFamily: "'Inter', sans-serif",
+                fontSize: '12px'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', paddingBottom: '6px', borderBottom: '1px solid var(--card-border, rgba(148,163,184,0.2))' }}>
+                <span style={{ fontWeight: 700, fontSize: '11.5px', color: '#0284c7', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <MousePointerClick size={13} /> {titleLabel}
+                </span>
+                <button
+                  onClick={() => setQgisSelContextMenu(null)}
+                  style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #64748b)', cursor: 'pointer', padding: '2px' }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+
+              {utmX && utmY && (
+                <div style={{ background: 'rgba(2, 132, 199, 0.08)', borderRadius: '8px', padding: '6px 8px', marginBottom: '8px', fontSize: '11px', lineHeight: 1.45 }}>
+                  <div style={{ fontSize: '10px', fontWeight: 700, color: '#0369a1', marginBottom: '2px' }}>UTM Zona 17S (WGS84)</div>
+                  <div><strong>X (Este):</strong> {utmX} m</div>
+                  <div><strong>Y (Norte):</strong> {utmY} m</div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                <button
+                  onClick={handleLaunchVertexEdit}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    width: '100%',
+                    padding: '7px 10px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <MousePointerClick size={14} /> Edición de vértices
+                </button>
+
+                {utmX && utmY && (
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`${utmX}, ${utmY}`);
+                      setQgisSelContextMenu(null);
+                      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `Coordenadas copiadas: ${utmX}, ${utmY}`, showConfirmButton: false, timer: 1800 });
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      width: '100%',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--card-border, rgba(148,163,184,0.3))',
+                      background: 'transparent',
+                      color: 'inherit',
+                      fontWeight: 600,
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <Compass size={13} color="#0284c7" /> Copiar coordenadas (X, Y)
+                  </button>
+                )}
+
+                {localSelCount > 0 && (
+                  <button
+                    onClick={() => {
+                      setQgisSelContextMenu(null);
+                      handleStartMoveSelection();
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      width: '100%',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--card-border, rgba(148,163,184,0.3))',
+                      background: 'transparent',
+                      color: 'inherit',
+                      fontWeight: 600,
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <Move size={13} color="#8b5cf6" /> Mover con punto base
+                  </button>
+                )}
+
+                <button
+                  onClick={() => {
+                    setQgisSelContextMenu(null);
+                    handleDeleteSelection();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    width: '100%',
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(239, 68, 68, 0.28)',
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    color: '#ef4444',
+                    fontWeight: 600,
+                    fontSize: '11.5px',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <Trash2 size={13} /> Eliminar selección
+                </button>
+              </div>
+            </div>
+          </>
         );
       })()}
     </>

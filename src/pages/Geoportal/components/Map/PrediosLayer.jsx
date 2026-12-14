@@ -33,6 +33,21 @@ export default function PrediosLayer({
 
           // Popup bajo demanda (lazy binding): evita 4,524 instancias DOM al montar
           layer.on('click', (e) => {
+            const activeQgisTool = qgisActiveToolRef?.current;
+            const isDoubleClickSecondHit = (e.originalEvent?.detail || 0) >= 2;
+
+            // Si es el 2.º clic de un doble clic estando en Edición QGIS (Selección o Desplazar), abrir edición de vértices de inmediato
+            if (isDoubleClickSecondHit && (activeQgisTool === 'select' || activeQgisTool === 'pan') && quickVertexEditRef.current && !feature.properties.isOffline) {
+              L.DomEvent.stopPropagation(e);
+              if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
+              if (layer.closePopup) {
+                try { layer.closePopup(); } catch { /* sin popup */ }
+              }
+              qgisSelectFeatureRef?.current?.(null);
+              quickVertexEditRef.current(feature);
+              return;
+            }
+
             // Herramienta QGIS "Editar Vértices": abrir edición de vértices del predio en lugar del popup
             if (qgisVertexToolActiveRef.current && quickVertexEditRef.current && !feature.properties.isOffline) {
               L.DomEvent.stopPropagation(e);
@@ -42,13 +57,16 @@ export default function PrediosLayer({
               quickVertexEditRef.current(feature);
               return;
             }
-            // Herramienta QGIS "Selección": seleccionar el predio (Shift suma) en lugar del popup
-            if (qgisActiveToolRef?.current === 'select' && qgisSelectFeatureRef?.current && !isMapActionActiveRef.current) {
+            // Herramienta QGIS "Selección": seleccionar el predio (o abrir menú contextual de Edición de Vértices si ya estaba seleccionado)
+            if (activeQgisTool === 'select' && qgisSelectFeatureRef?.current && !isMapActionActiveRef.current) {
               L.DomEvent.stopPropagation(e);
               if (layer.closePopup) {
                 try { layer.closePopup(); } catch { /* sin popup */ }
               }
-              qgisSelectFeatureRef.current('predios', feature, !!e.originalEvent?.shiftKey);
+              qgisSelectFeatureRef.current('predios', feature, !!e.originalEvent?.shiftKey, {
+                x: e.originalEvent?.clientX ?? 320,
+                y: e.originalEvent?.clientY ?? 220
+              });
               return;
             }
             if (isMapActionActiveRef.current) {
@@ -88,10 +106,10 @@ export default function PrediosLayer({
             });
           });
 
-          // Doble clic en modo edición QGIS con el puntero: editar los vértices del predio
+          // Doble clic en modo edición QGIS (tanto en "Selección" como en "Desplazar"): editar los vértices del predio
         layer.on('dblclick', (e) => {
-          // Con "Vértices" el primer clic ya abre la edición; el doble clic aplica al puntero "Mover"
-          if (qgisActiveToolRef?.current !== 'select') return;
+          const activeQgisTool = qgisActiveToolRef?.current;
+          if (activeQgisTool !== 'select' && activeQgisTool !== 'pan') return;
           if (feature.properties.isOffline || !quickVertexEditRef.current) return;
           L.DomEvent.stopPropagation(e); // que el mapa no haga zoom con el doble clic
           if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);

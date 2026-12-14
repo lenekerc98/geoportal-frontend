@@ -3435,12 +3435,15 @@ export default function Geoportal() {
     { key: 'referencias', singular: 'punto de ref.', plural: 'puntos de ref.', features: showReferenciasSql ? (referenciasSqlData?.features || []) : [] },
   ];
 
-  // Clic sobre un elemento de la BD con "Selección": seleccionarlo en vez de abrir su popup
+  // Clic sobre un elemento de la BD con "Selección": seleccionarlo (o abrir menú contextual de Edición de Vértices si ya fue seleccionado con el cuadro)
   const handleQgisSelectClick = (layerKey, feature, layer, e) => {
     if (qgisActiveToolRef.current !== 'select' || !qgisSelectFeatureRef.current) return false;
     L.DomEvent.stopPropagation(e);
     if (layer?.closePopup) { try { layer.closePopup(); } catch { /* sin popup */ } }
-    qgisSelectFeatureRef.current(layerKey, feature, !!e.originalEvent?.shiftKey);
+    qgisSelectFeatureRef.current(layerKey, feature, !!e.originalEvent?.shiftKey, {
+      x: e.originalEvent?.clientX ?? 320,
+      y: e.originalEvent?.clientY ?? 220
+    });
     return true;
   };
 
@@ -4497,6 +4500,27 @@ export default function Geoportal() {
 
                 {/* Acciones */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingFeatureId(activeFeature.id);
+                      setDrawingMode(null);
+                      setSelectionContextMenu(null);
+                      setToastMsg({
+                        type: 'info',
+                        title: 'Edición de vértices activa',
+                        message: stats.type === 'Point'
+                          ? 'Arrastra el punto en el mapa para moverlo (Esc para terminar, Ctrl+Z para deshacer).'
+                          : 'Arrastra cualquiera de los vértices rojos para editar la figura (Esc para terminar, Ctrl+Z para deshacer).'
+                      });
+                    }}
+                    style={{ width: '100%', padding: '8px 10px', textAlign: 'left', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '7px', cursor: 'pointer', fontSize: '12.5px', color: '#1d4ed8', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '3px' }}
+                    onMouseOver={(e) => { e.currentTarget.style.background = '#dbeafe'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.background = '#eff6ff'; }}
+                  >
+                    🖱️ Edición de vértices
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {

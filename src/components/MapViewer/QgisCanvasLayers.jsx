@@ -440,7 +440,7 @@ export function QgisCanvasLinesLayer({
       }
 
       if (bestIdx !== null) {
-        onSelectLine(bestIdx);
+        onSelectLine(bestIdx, e);
       }
     }
   });
