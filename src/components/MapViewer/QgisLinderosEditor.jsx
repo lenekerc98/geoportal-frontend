@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, memo, useCallback } from '
 import { escapeHtml } from '../../utils/sanitize';
 import { Marker, Polyline, Polygon, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
+import { VertexCoordContextMenu } from '../../pages/Geoportal/components/Map/FeatureEditor';
 import proj4 from 'proj4';
 
 import { 
@@ -210,10 +211,14 @@ const MemoizedQgisTextMarker = memo(function MemoizedQgisTextMarker({
   );
 });
 
-// Nodos arrastrables + inserción en punto medio + eliminación con clic derecho para la línea seleccionada
+// Nodos arrastrables + inserción en punto medio + menú contextual (clic derecho) para la línea seleccionada
 const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
   latLngs, style, onVertexDragEnd, onInsertVertex, onDeleteVertex
 }) {
+  // Clic: selecciona el vértice (resaltado). Clic derecho sobre el seleccionado: menú contextual.
+  const [selIdx, setSelIdx] = useState(null);
+  const [vertexMenu, setVertexMenu] = useState(null);
+  useEffect(() => { setSelIdx(null); setVertexMenu(null); }, [latLngs]);
   const strokeColor = style?.color || '#2563eb';
   const strokeWidth = Math.max(3.5, (style?.weight || 2.5) + 1);
   const strokeType = style?.dashType || 'solid';
@@ -229,6 +234,12 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
   const vertexIcon = useMemo(() => L.divIcon({
     className: 'qgis-line-vertex',
     html: '<div style="width:10px;height:10px;background:#fff;border:2.5px solid #2563eb;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,0.4);transform:translate(-50%,-50%);cursor:grab;"></div>',
+    iconSize: [0, 0]
+  }), []);
+
+  const vertexIconSel = useMemo(() => L.divIcon({
+    className: 'qgis-line-vertex sel',
+    html: '<div style="width:14px;height:14px;background:#f59e0b;border:2.5px solid #1d4ed8;border-radius:50%;box-shadow:0 0 0 3px rgba(37,99,235,0.35),0 1px 3px rgba(0,0,0,0.4);transform:translate(-50%,-50%);cursor:grab;"></div>',
     iconSize: [0, 0]
   }), []);
 
@@ -255,14 +266,22 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
           key={`sel-node-${vIdx}`}
           position={pt}
           draggable={true}
-          icon={vertexIcon}
-          title={`Vértice ${vIdx + 1} — arrastra para mover, clic derecho para eliminar`}
+          icon={selIdx === vIdx ? vertexIconSel : vertexIcon}
+          zIndexOffset={selIdx === vIdx ? 1000 : 0}
+          title={`Vértice ${vIdx + 1} — clic para seleccionar, arrastra para mover, clic derecho (seleccionado) para el menú`}
           eventHandlers={{
+            dragstart: () => setVertexMenu(null),
             dragend: (e) => onVertexDragEnd(vIdx, e),
+            click: (e) => {
+              L.DomEvent.stopPropagation(e);
+              setVertexMenu(null);
+              setSelIdx(vIdx);
+            },
             contextmenu: (e) => {
               L.DomEvent.stopPropagation(e);
               if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
-              if (onDeleteVertex) onDeleteVertex(vIdx);
+              if (selIdx !== vIdx) { setSelIdx(vIdx); setVertexMenu(null); return; }
+              setVertexMenu({ idx: vIdx, lat: pt[0], lng: pt[1], x: e.originalEvent?.clientX ?? 340, y: e.originalEvent?.clientY ?? 220 });
             }
           }}
         />
@@ -283,6 +302,14 @@ const SelectedQgisLineEditor = memo(function SelectedQgisLineEditor({
           }}
         />
       ))}
+      <VertexCoordContextMenu
+        menu={vertexMenu}
+        totalVertices={latLngs.length}
+        minVertices={2}
+        onClose={() => setVertexMenu(null)}
+        onApplyCoord={(idx, ll) => onVertexDragEnd(idx, { target: { getLatLng: () => L.latLng(ll.lat, ll.lng) } })}
+        onDeleteVertex={onDeleteVertex ? (idx) => { setVertexMenu(null); setSelIdx(null); onDeleteVertex(idx); } : null}
+      />
     </>
   );
 });
@@ -298,21 +325,33 @@ const toOpenRing = (latLngs) => {
 // Editor de vértices para el polígono seleccionado (herramienta "Editar Vértices", estilo QGIS):
 // - Arrastrar un vértice lo mueve.
 // - Arrastrar el punto medio de un lado inserta un vértice nuevo.
-// - Clic derecho sobre un vértice lo elimina (mínimo 3 vértices).
+// - Clic selecciona un vértice; clic derecho sobre el seleccionado abre su menú (eliminar, mover a X/Y).
 const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring, onCommit }) {
   // ring: anillo abierto en [lat, lng]; las marcas se renderizan siempre desde este anillo base
   // para que Leaflet no pierda el arrastre al re-renderizar.
   const [preview, setPreview] = useState(null);
   const [dragMidIdx, setDragMidIdx] = useState(null);
+  // Clic: selecciona el vértice (resaltado). Clic derecho sobre el seleccionado: menú contextual
+  // (mover a coordenada, copiar, eliminar). El clic derecho ya no borra directamente.
+  const [selIdx, setSelIdx] = useState(null);
+  const [vertexMenu, setVertexMenu] = useState(null);
 
   useEffect(() => {
     setPreview(null);
     setDragMidIdx(null);
+    setSelIdx(null);
+    setVertexMenu(null);
   }, [ring]);
 
   const vertexIcon = useMemo(() => L.divIcon({
     className: 'qgis-poly-vertex',
-    html: '<div style="width:11px;height:11px;background:#fff;border:2.5px solid #e11d48;box-shadow:0 1px 3px rgba(0,0,0,0.45);transform:translate(-50%,-50%);cursor:grab;"></div>',
+    html: '<div style="width:12px;height:12px;background:#fff;border:2.5px solid #e11d48;box-shadow:0 1px 3px rgba(0,0,0,0.45);transform:translate(-50%,-50%);cursor:pointer;"></div>',
+    iconSize: [0, 0]
+  }), []);
+
+  const vertexIconSel = useMemo(() => L.divIcon({
+    className: 'qgis-poly-vertex sel',
+    html: '<div style="width:15px;height:15px;background:#f59e0b;border:2.5px solid #1d4ed8;box-shadow:0 0 0 3px rgba(37,99,235,0.35),0 1px 3px rgba(0,0,0,0.45);transform:translate(-50%,-50%);cursor:pointer;"></div>',
     iconSize: [0, 0]
   }), []);
 
@@ -346,9 +385,11 @@ const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring
           key={`poly-v-${vIdx}`}
           position={pt}
           draggable={true}
-          icon={vertexIcon}
-          title={`Vértice ${vIdx + 1} — arrastra para mover, clic derecho para eliminar`}
+          icon={selIdx === vIdx ? vertexIconSel : vertexIcon}
+          zIndexOffset={selIdx === vIdx ? 1000 : 0}
+          title={`Vértice ${vIdx + 1} — clic para seleccionar, arrastra para mover, clic derecho (seleccionado) para el menú`}
           eventHandlers={{
+            dragstart: () => setVertexMenu(null),
             drag: (e) => {
               const next = [...ring];
               next[vIdx] = toPair(e);
@@ -359,14 +400,16 @@ const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring
               next[vIdx] = toPair(e);
               onCommit(next);
             },
+            click: (e) => {
+              L.DomEvent.stopPropagation(e);
+              setVertexMenu(null);
+              setSelIdx(vIdx);
+            },
             contextmenu: (e) => {
               L.DomEvent.stopPropagation(e);
               if (e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
-              if (ring.length <= 3) {
-                Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: 'Un polígono necesita al menos 3 vértices', showConfirmButton: false, timer: 1800 });
-                return;
-              }
-              onCommit(ring.filter((_, i) => i !== vIdx));
+              if (selIdx !== vIdx) { setSelIdx(vIdx); setVertexMenu(null); return; }
+              setVertexMenu({ idx: vIdx, lat: pt[0], lng: pt[1], x: e.originalEvent?.clientX ?? 340, y: e.originalEvent?.clientY ?? 220 });
             }
           }}
         />
@@ -380,7 +423,7 @@ const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring
             icon={midIcon}
             title="Arrastra para insertar un vértice"
             eventHandlers={{
-              dragstart: () => setDragMidIdx(mIdx),
+              dragstart: () => { setVertexMenu(null); setDragMidIdx(mIdx); },
               drag: (e) => {
                 const next = [...ring];
                 next.splice(mIdx + 1, 0, toPair(e));
@@ -396,6 +439,18 @@ const SelectedQgisPolygonEditor = memo(function SelectedQgisPolygonEditor({ ring
           />
         )
       ))}
+      <VertexCoordContextMenu
+        menu={vertexMenu}
+        totalVertices={ring.length}
+        minVertices={3}
+        onClose={() => setVertexMenu(null)}
+        onApplyCoord={(idx, ll) => {
+          const next = [...ring];
+          next[idx] = [ll.lat, ll.lng];
+          onCommit(next);
+        }}
+        onDeleteVertex={(idx) => { setVertexMenu(null); setSelIdx(null); onCommit(ring.filter((_, i) => i !== idx)); }}
+      />
     </>
   );
 });
@@ -472,7 +527,6 @@ export default function QgisLinderosEditor({
   onChangeLayerName = null,
   externalSelectable = [], // capas de la BD visibles: [{ key, singular, plural, features }]
   selectFeatureRef = null, // el Geoportal llama selectFeatureRef.current(layer, feature, shift) al hacer clic
-  onEditExternalPredio = null,
   bajasPendientes = null, // predios de la BD marcados para baja (entran en el historial Ctrl+Z)
   onUpdateBajas = null,
   onDeleteExternal = null // Supr sobre elementos de la BD: el Geoportal los marca para baja al guardar
@@ -759,7 +813,7 @@ export default function QgisLinderosEditor({
       }
 
       if (activeTool === 'select' && selCount > 0 && !e.originalEvent?.shiftKey) {
-        // Si el usuario seleccionó un punto/vértice/polígono con el cuadro y hace clic izquierdo sobre un vértice o punto seleccionado, abrir menú contextual de Edición de vértices
+        // Si el usuario seleccionó un punto/vértice/polígono con el cuadro y hace clic izquierdo sobre un vértice o punto seleccionado, abrir su menú contextual (copiar coordenadas, mover, eliminar)
         if (map && e.latlng) {
           const clickPt = map.latLngToContainerPoint(e.latlng);
           let bestHit = null;
@@ -1353,7 +1407,7 @@ export default function QgisLinderosEditor({
   selKeyRef.current = { count: selCount, clear: clearMultiSel, remove: handleDeleteSelection };
 
   // Clic en un elemento de una capa de la BD (lo llama el Geoportal); Shift suma o quita.
-  // Si el elemento ya estaba seleccionado (p. ej. con el cuadro de selección) y se da clic izquierdo, abre el menú contextual con "Edición de vértices".
+  // Si el elemento ya estaba seleccionado (p. ej. con el cuadro de selección) y se da clic izquierdo, abre su menú contextual (sin edición de vértices: eso es la herramienta Vértices).
   const seleccionarExterno = (layer, feature, additive, clickPos = null) => {
     if (!feature) { setQgisSelContextMenu(null); clearMultiSel(); return; } // sin elemento: limpiar (p. ej. al abrir la edición de vértices)
     if (!additive && clickPos && multiSelRef.current.ext.some(x => x.feature === feature)) {
@@ -1376,7 +1430,6 @@ export default function QgisLinderosEditor({
     selSets.ext.forEach(x => { counts[x.layer] = (counts[x.layer] || 0) + 1; });
     return externalSelectable.filter(l => counts[l.key]).map(l => `${counts[l.key]} ${counts[l.key] === 1 ? l.singular : l.plural}`);
   })();
-  const unicoPredioBd = selCount === 1 && selSets.ext[0]?.layer === 'predios' ? selSets.ext[0].feature : null;
 
   const handleSaveToIndexedDB = async () => {
     if (onSaveLayer) {
@@ -1847,11 +1900,6 @@ export default function QgisLinderosEditor({
                     <Palette size={12} /> Estilo
                   </button>
                 )}
-                {unicoPredioBd && onEditExternalPredio && (
-                  <button onClick={() => { const f = unicoPredioBd; clearMultiSel(); onEditExternalPredio(f); }} className="qgis-bar-btn" title="Editar los vértices de este predio (también con doble clic)">
-                    <MousePointerClick size={12} /> Editar vértices
-                  </button>
-                )}
                 {localSelCount > 0 && (
                   <button onClick={handleStartMoveSelection} className="qgis-bar-btn" title="Mover con punto base los elementos locales seleccionados">
                     <Move size={12} /> Mover
@@ -1914,14 +1962,6 @@ export default function QgisLinderosEditor({
                   return;
                 }
                 setSelectedElement({ type: 'polygon', index: p.idx });
-              },
-              dblclick: (e) => {
-                if (!isEditing) return;
-                L.DomEvent.stopPropagation(e);
-                setDrawBuffer([]);
-                setMultiSel(SEL_VACIA);
-                setSelectedElement({ type: 'polygon', index: p.idx });
-                setActiveTool('edit_vertex');
               }
             }}
           />
@@ -2379,55 +2419,6 @@ export default function QgisLinderosEditor({
           ? (labelMap[qgisSelContextMenu.layer] || 'Elemento Seleccionado')
           : (labelMap[qgisSelContextMenu.kind] || 'Elemento Seleccionado');
 
-        const handleLaunchVertexEdit = () => {
-          const menu = qgisSelContextMenu;
-          setQgisSelContextMenu(null);
-          if (menu.scope === 'local') {
-            clearMultiSel();
-            if (menu.kind === 'polygons') {
-              setSelectedElement({ type: 'polygon', index: menu.idx });
-              setActiveTool('edit_vertex');
-            } else if (menu.kind === 'lines') {
-              setSelectedElement({ type: 'line', index: menu.idx });
-              setActiveTool('edit_vertex');
-            } else if (menu.kind === 'texts') {
-              setSelectedElement({ type: 'text', index: menu.idx });
-            }
-            return;
-          }
-          if (menu.scope === 'ext') {
-            let targetPredio = null;
-            if (menu.layer === 'predios') {
-              targetPredio = menu.feature;
-            } else if (menu.layer === 'vertices' || menu.layer === 'lineas') {
-              const predioId = menu.feature?.properties?.predio_id ?? menu.feature?.properties?.id_predio;
-              const prediosEntry = externalSelectable.find(l => l.key === 'predios');
-              if (predioId != null && prediosEntry?.features) {
-                targetPredio = prediosEntry.features.find(f => String(f.properties?.id) === String(predioId)) || null;
-              }
-              if (!targetPredio && selSets.ext.length > 0) {
-                const firstSelPredio = selSets.ext.find(x => x.layer === 'predios');
-                if (firstSelPredio) targetPredio = firstSelPredio.feature;
-              }
-            }
-            if (targetPredio && onEditExternalPredio) {
-              clearMultiSel();
-              onEditExternalPredio(targetPredio);
-            } else {
-              Swal.fire({
-                toast: true,
-                position: 'top-end',
-                icon: 'info',
-                title: menu.layer === 'referencias'
-                  ? 'Este punto de referencia SQL es fijo; activa o selecciona un predio/polígono para editar vértices.'
-                  : 'Activa la capa Predios (Polígonos) para editar los vértices de este predio.',
-                showConfirmButton: false,
-                timer: 3000
-              });
-            }
-          }
-        };
-
         return (
           <>
             <div
@@ -2474,26 +2465,6 @@ export default function QgisLinderosEditor({
               )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                <button
-                  onClick={handleLaunchVertexEdit}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '7px',
-                    width: '100%',
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                    color: '#ffffff',
-                    fontWeight: 700,
-                    fontSize: '12px',
-                    cursor: 'pointer',
-                    textAlign: 'left'
-                  }}
-                >
-                  <MousePointerClick size={14} /> Edición de vértices
-                </button>
 
                 {utmX && utmY && (
                   <button

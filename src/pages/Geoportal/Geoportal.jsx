@@ -4118,10 +4118,9 @@ export default function Geoportal() {
         {(isQgisEditing || qgisLinderosLines.length > 0 || qgisTextoFeatures.length > 0 || qgisPrediosPolygons.length > 0 || showLocalLinderosTable) && (
           <QgisLinderosEditor
             isEditing={isQgisEditing}
-            hideFloatingBar={isDrawingPredio}
+            hideFloatingBar={isDrawingPredio || isEditingPredioVertices}
             externalSelectable={qgisExternalSelectable}
             selectFeatureRef={qgisSelectFeatureRef}
-            onEditExternalPredio={(feature) => quickVertexEditRef.current?.(feature)}
             onStartUnifiedPolygonDraw={() => startUnifiedPolygonDrawing('qgis')}
             onOpenServerLayersPicker={handleOpenQgisServerLayersPicker}
             onToggleEditing={() => requestSetQgisEditing(!isQgisEditing)}

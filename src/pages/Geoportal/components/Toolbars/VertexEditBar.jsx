@@ -24,7 +24,7 @@ export default function VertexEditBar({ pointsCount, onApply, onCancel }) {
     }}>
       <span style={{ color: 'var(--text-main)', fontWeight: 'bold', fontSize: '13px', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}>
         <MousePointer2 size={16} color="#3b82f6" />
-        Arrastra los puntos azules para mover · arrastra un punto medio para insertar · clic derecho para eliminar ({pointsCount} puntos)
+        Cuadro o clic izquierdo en un punto para ingresar coordenada UTM (X, Y) · arrastra para mover · clic derecho elimina ({pointsCount} puntos)
       </span>
       <div style={{ display: 'flex', gap: '8px' }}>
         <button
