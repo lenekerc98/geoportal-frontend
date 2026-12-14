@@ -538,12 +538,13 @@ export default function QgisLinderosEditor({
   const ctxBarRef = useRef(null);
   const propsPanelRef = useRef(null);
   const tablePanelRef = useRef(null);
+  const bulkPanelRef = useRef(null);
 
   // Aislar paneles flotantes de Leaflet: sin esto el mousedown sobre sliders/color/checkbox
   // arrastra el mapa en vez del control. En Leaflet 1.9 disableClickPropagation no bloquea 'click',
   // así React sigue recibiendo onChange/onClick.
   useEffect(() => {
-    [barRef.current, ctxBarRef.current, propsPanelRef.current, tablePanelRef.current].forEach(el => {
+    [barRef.current, ctxBarRef.current, propsPanelRef.current, tablePanelRef.current, bulkPanelRef.current].forEach(el => {
       if (el && !el._qgisLeafletIsolated) {
         L.DomEvent.disableClickPropagation(el);
         L.DomEvent.disableScrollPropagation(el);
@@ -2108,6 +2109,7 @@ export default function QgisLinderosEditor({
       {/* 5b. ESTILO MASIVO DE TEXTOS */}
       {isEditing && showBulkTextStyle && !selectedElement && (bulkScope === 'all' || selSets.texts.size > 0) && (
         <div
+          ref={bulkPanelRef}
           className="qgis-themed-card"
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
