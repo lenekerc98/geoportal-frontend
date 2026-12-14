@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useMap, useMapEvents, CircleMarker, Polyline, Polygon, Marker } from 'react-leaflet';
 import L from 'leaflet';
+import { createPortal } from 'react-dom';
 import proj4 from 'proj4';
 import Swal from 'sweetalert2';
 import { X, Check, Trash2, Copy, Crosshair } from 'lucide-react';
@@ -80,7 +81,9 @@ export const VertexCoordContextMenu = ({ menu, totalVertices, minVertices = 3, o
     });
   };
 
-  return (
+  // Portal a <body>: dentro del contenedor del mapa, los clics del menú llegaban a Leaflet como
+  // clic en el mapa (cerraban el menú y no dejaban escribir la coordenada X, Y).
+  return createPortal(
     <>
       <div
         onClick={onClose}
@@ -327,7 +330,8 @@ export const VertexCoordContextMenu = ({ menu, totalVertices, minVertices = 3, o
           </form>
         )}
       </div>
-    </>
+    </>,
+    document.body
   );
 };
 
