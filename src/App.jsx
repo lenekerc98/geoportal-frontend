@@ -179,12 +179,12 @@ export default function App() {
               <Route path="/predios" element={<ProtectedRoute><ErrorBoundary><ReporteriaDashboard /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/reporteria" element={<ProtectedRoute><ErrorBoundary><ReporteriaDashboard /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/cartas-topograficas" element={<ProtectedRoute requiredPermiso="cartas_topograficas"><CartasTopograficas /></ProtectedRoute>} />
-              <Route path="/usuarios" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><Users /></ProtectedRoute>} />
-              <Route path="/localizacion/dpa" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><GestionDPA /></ProtectedRoute>} />
-              <Route path="/sistema/parametros" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><SystemParams /></ProtectedRoute>} />
+              <Route path="/usuarios" element={<ProtectedRoute requiredPermiso="gestion_usuarios"><Users /></ProtectedRoute>} />
+              <Route path="/localizacion/dpa" element={<ProtectedRoute requiredPermiso="parametros_sistema"><GestionDPA /></ProtectedRoute>} />
+              <Route path="/sistema/parametros" element={<ProtectedRoute requiredPermiso="parametros_sistema"><SystemParams /></ProtectedRoute>} />
               <Route path="/sistema/logs" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><SystemLogs /></ProtectedRoute>} />
               <Route path="/empresas" element={<ProtectedRoute allowedRoles={[]}><EmpresasManager /></ProtectedRoute>} />
-              <Route path="/proyectos" element={<ProtectedRoute allowedRoles={['admin', 'administrador']}><ProjectsManager /></ProtectedRoute>} />
+              <Route path="/proyectos" element={<ProtectedRoute requiredPermiso="gestion_empresas"><ProjectsManager /></ProtectedRoute>} />
             </Route>
             
             <Route path="/reporte/planimetrico/:id" element={<ProtectedRoute><ReportePlanimetrico /></ProtectedRoute>} />

@@ -15,6 +15,7 @@ import { escapeHtml } from '../../utils/sanitize';
 import PlanimetricoSheet from './PlanimetricoSheet';
 import { normalizeVerticesAndLinderos, parseWktPolygonCoords, parseWktPointCoords, parseWktLineCoords, fetchCadGeoJsonForCenter } from '../../utils/geometryUtils';
 import BatchPrintModal from './BatchPrintModal';
+import { ETIQUETA_VACIA, cargarEtiqueta, guardarEtiquetaLocal, etiquetaEsLocal, etiquetaParaBd, textosEtiquetaPorDefecto } from './etiquetaPredio';
 import './ReportePlanimetrico.css';
 
 // Helper: Crear icono de texto Leaflet
@@ -892,26 +893,52 @@ export default function ReportePlanimetrico() {
     }
   }, [predio, centerInfo?.mainAngle]);
 
+  // Etiqueta central del plano: textos, tamaño y posición. Se guarda en la BD con "Guardar"
+  // (junto con el ángulo); los predios sin registro en la BD la guardan en este navegador.
+  const [labelCfg, setLabelCfg] = useState(ETIQUETA_VACIA);
+  const labelKey = predio?.id ?? predio?.offline_id ?? predio?.cod_catastral ?? predio?.codigo ?? null;
+  useEffect(() => {
+    setLabelCfg(cargarEtiqueta(predio));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labelKey]);
+  const updateLabelCfg = (patch) => setLabelCfg(prev => {
+    const next = { ...prev, ...patch };
+    if (etiquetaEsLocal(predio)) guardarEtiquetaLocal(predio, next);
+    return next;
+  });
+  const labelDefaults = textosEtiquetaPorDefecto(predio);
+  const setLabelLinea = (i, valor) => {
+    const lineas = [...(labelCfg.lineas || [null, null, null])];
+    lineas[i] = valor;
+    updateLabelCfg({ lineas });
+  };
+
   const handleSaveAngle = async () => {
-    if (predio?.isTransient || predio?.offline_id) {
-      showSuccess('Ángulo actualizado en la lámina (Modo sin BD)');
+    if (etiquetaEsLocal(predio)) {
+      showSuccess('Etiqueta guardada en este navegador (predio sin registro en la BD)');
       return;
     }
-    if (!predio?.id) return;
     try {
       const token = localStorage.getItem('catastro_token');
-      const res = await fetch(`${API_URL}/api/gis/predios/${predio.id}/angulo`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ angulo_texto: textAngleOffset === 0 ? 360 : textAngleOffset })
-      });
-      if (res.ok) {
-        showSuccess('Ángulo guardado correctamente');
+      const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` };
+      // Ángulo y etiqueta (textos, tamaño, posición) se guardan juntos
+      const [resAng, resEtq] = await Promise.all([
+        fetch(`${API_URL}/api/gis/predios/${predio.id}/angulo`, {
+          method: 'PUT', headers,
+          body: JSON.stringify({ angulo_texto: textAngleOffset === 0 ? 360 : textAngleOffset })
+        }),
+        fetch(`${API_URL}/api/gis/predios/${predio.id}/etiqueta`, {
+          method: 'PUT', headers,
+          body: JSON.stringify({ etiqueta_plano: etiquetaParaBd(labelCfg) })
+        })
+      ]);
+      if (resAng.ok && resEtq.ok) {
+        predio.etiqueta_plano = etiquetaParaBd(labelCfg); // que el lote/recarga use lo guardado
+        showSuccess('Etiqueta y ángulo guardados correctamente');
+      } else if (resAng.ok) {
+        showError('Se guardó el ángulo, pero no la etiqueta');
       } else {
-        showError('No se pudo guardar el ángulo');
+        showError('No se pudo guardar la etiqueta');
       }
     } catch (e) {
       console.error("Error al guardar ángulo:", e);
@@ -1236,9 +1263,41 @@ export default function ReportePlanimetrico() {
               </div>
             </div>
 
-            {/* Sección 3: Ángulo de Rotación */}
+            {/* Sección 3: Etiqueta del predio en el plano (textos, tamaño, ángulo y posición) */}
             <div className="rfp-group">
-              <label className="rfp-label">Rotación Etiqueta Central:</label>
+              <label className="rfp-label">Etiqueta del Predio (Plano):</label>
+              {['Línea 1 (posesionario)', 'Línea 2 (C.C. / código)', 'Línea 3 (área)'].map((titulo, i) => (
+                <div key={i} style={{ marginBottom: '5px' }}>
+                  <span className="rfp-sublabel">{titulo}</span>
+                  <input
+                    type="text"
+                    className="rfp-input"
+                    value={labelCfg.lineas?.[i] ?? labelDefaults[i]}
+                    onChange={(e) => setLabelLinea(i, e.target.value)}
+                    style={{ width: '100%', boxSizing: 'border-box', fontSize: '11px' }}
+                  />
+                </div>
+              ))}
+              <span className="rfp-sublabel">Tamaño del texto (px)</span>
+              <div className="rfp-stepper-row" style={{ marginBottom: '6px' }}>
+                <button type="button" className="rfp-step-btn" onClick={() => updateLabelCfg({ size: Math.max(4, (labelCfg.size || 8) - 1) })}>-</button>
+                <div className="rfp-stepper-val">
+                  <input
+                    type="number"
+                    className="rfp-stepper-input"
+                    min="4"
+                    max="40"
+                    value={labelCfg.size || 8}
+                    onChange={(e) => {
+                      const v = parseInt(e.target.value, 10);
+                      updateLabelCfg({ size: Number.isFinite(v) ? Math.max(4, Math.min(40, v)) : 8 });
+                    }}
+                  />
+                  <span style={{ fontSize: '11px', color: '#64748b' }}>px</span>
+                </div>
+                <button type="button" className="rfp-step-btn" onClick={() => updateLabelCfg({ size: Math.min(40, (labelCfg.size || 8) + 1) })}>+</button>
+              </div>
+              <span className="rfp-sublabel">Ángulo de rotación</span>
               <div className="rfp-stepper-row">
                 <button type="button" className="rfp-step-btn" onClick={() => setTextAngleOffset(a => (a - 15 + 360) % 360 || 360)}>-</button>
                 <div className="rfp-stepper-val">
@@ -1255,8 +1314,19 @@ export default function ReportePlanimetrico() {
                   <span style={{ fontSize: '11px', color: '#64748b' }}>°</span>
                 </div>
                 <button type="button" className="rfp-step-btn" onClick={() => setTextAngleOffset(a => (a + 15) % 360 || 360)}>+</button>
-                <button type="button" className="rfp-save-btn" onClick={handleSaveAngle} title="Guardar ángulo en base de datos">
+                <button type="button" className="rfp-save-btn" onClick={handleSaveAngle} title="Guardar ángulo, textos, tamaño y posición de la etiqueta en la base de datos">
                   Guardar
+                </button>
+              </div>
+              <div style={{ fontSize: '10px', color: '#64748b', margin: '6px 0 4px', lineHeight: '1.3' }}>
+                Arrastra el texto en el plano para moverlo. Pulsa "Guardar" para guardar textos, tamaño, ángulo y posición en la BD.
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button type="button" className="rfp-save-btn" style={{ flex: 1 }} onClick={() => updateLabelCfg({ pos: null })} disabled={!labelCfg.pos}>
+                  Centrar texto
+                </button>
+                <button type="button" className="rfp-save-btn" style={{ flex: 1 }} onClick={() => updateLabelCfg({ ...ETIQUETA_VACIA })}>
+                  Restablecer
                 </button>
               </div>
             </div>
@@ -1632,6 +1702,7 @@ export default function ReportePlanimetrico() {
                   pointSize={pointSize}
                   textSize={textSize}
                   textAngleOffset={item.predio?.angulo_texto || textAngleOffset}
+                  labelConfig={cargarEtiqueta(item.predio)}
                   fondoMinimapa={fondoMinimapa}
                   selectedCadFile={item._selectedCadFile || selectedCadFile}
                   cadGeoJson={item._cadGeoJson || null}
@@ -1657,6 +1728,8 @@ export default function ReportePlanimetrico() {
                 pointSize={pointSize}
                 textSize={textSize}
                 textAngleOffset={textAngleOffset}
+                labelConfig={labelCfg}
+                onLabelMove={(pos) => updateLabelCfg({ pos })}
                 fondoMinimapa={fondoMinimapa}
                 selectedCadFile={selectedCadFile}
                 cadGeoJson={cadGeoJson}

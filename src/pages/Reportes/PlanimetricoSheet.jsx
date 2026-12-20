@@ -5,6 +5,7 @@ import L from 'leaflet';
 import { Maximize2 } from 'lucide-react';
 import { API_URL } from '../../services/api';
 import { escapeHtml } from '../../utils/sanitize';
+import { textosEtiqueta } from './etiquetaPredio';
 import { normalizeVerticesAndLinderos, parseWktPolygonCoords, parseWktPointCoords, parseWktLineCoords, fetchCadGeoJsonForCenter } from '../../utils/geometryUtils';
 import defaultLogoGad from '../../assets/logo_gad.png';
 import defaultLogoEcc from '../../assets/logo_ecc.png';
@@ -173,6 +174,8 @@ export default function PlanimetricoSheet({
   pointSize = 6,
   textSize = 10,
   textAngleOffset = 0,
+  labelConfig = null, // { lineas, size, pos } de la etiqueta central (ver etiquetaPredio.js)
+  onLabelMove = null, // si viene, la etiqueta se puede arrastrar en el plano
   fondoMinimapa = 'osm',
   selectedCadFile = '',
   cadGeoJson = null,
@@ -599,16 +602,20 @@ export default function PlanimetricoSheet({
                         );
                       })}
 
-                      <Marker position={center} icon={L.divIcon({
-                        className: 'center-predio-info',
-                        html: `<div style="position: absolute; transform: translate(-50%, -50%) rotate(${textAngleOffset}deg); text-align: center; font-size: 8px; line-height: 1.3; font-weight: bold; color: black; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff, 1px -1px 0 #fff, -1px -1px 0 #fff, 0px 0px 4px #fff; white-space: nowrap;">
-                          <div>POSESIONARIO: ${escapeHtml(predio?.nombre_posesionario || 'SIN NOMBRE')}</div>
-                          <div>C.C.: ${escapeHtml(predio?.cedula || 'S/D')} | CÓDIGO: ${escapeHtml(predio?.codigo || predio?.cod_catastral || 'S/D')}</div>
-                          <div>ÁREA: ${predio?.area_ha ? predio.area_ha.toFixed(4) : '0.0000'} Ha</div>
-                        </div>`,
-                        iconSize: [0, 0],
-                        iconAnchor: [0, 0]
-                      })} />
+                      {/* Etiqueta central: textos, tamaño y ángulo editables; se arrastra para moverla */}
+                      <Marker
+                        position={labelConfig?.pos || center}
+                        draggable={!!onLabelMove && !isPrinting}
+                        eventHandlers={onLabelMove ? { dragend: (e) => { const ll = e.target.getLatLng(); onLabelMove([ll.lat, ll.lng]); } } : undefined}
+                        icon={L.divIcon({
+                          className: 'center-predio-info',
+                          html: `<div class="${onLabelMove && !isPrinting ? 'center-predio-info-drag' : ''}" title="${onLabelMove && !isPrinting ? 'Arrastra para mover el texto' : ''}" style="position: absolute; transform: translate(-50%, -50%) rotate(${textAngleOffset}deg); text-align: center; font-size: ${labelConfig?.size || 8}px; line-height: 1.3; font-weight: bold; color: black; text-shadow: 1px 1px 0 #fff, -1px 1px 0 #fff, 1px -1px 0 #fff, -1px -1px 0 #fff, 0px 0px 4px #fff; white-space: nowrap;">
+                            ${textosEtiqueta(predio, labelConfig).filter(t => t !== '').map(t => `<div>${escapeHtml(t)}</div>`).join('')}
+                          </div>`,
+                          iconSize: [0, 0],
+                          iconAnchor: [0, 0]
+                        })}
+                      />
 
                       {linderosMarkers}
 

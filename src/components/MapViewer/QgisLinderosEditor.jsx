@@ -1471,7 +1471,7 @@ export default function QgisLinderosEditor({
       try {
         const r = await onSaveLayer();
         if (r && r.dbOk === false) {
-          Swal.fire({ toast: true, position: 'top-end', icon: 'warning', title: `Guardado solo en el navegador. Textos no subidos a la BD: ${escapeHtml(r.dbError || 'error')}`, showConfirmButton: false, timer: 4500 });
+          Swal.fire({ toast: true, position: 'top-end', icon: 'warning', titleText: `Guardado solo en el navegador. Textos no subidos a la BD: ${r.dbError || 'error'}`, showConfirmButton: false, timer: 4500 });
         } else {
           Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Guardado (textos en la base de datos)', showConfirmButton: false, timer: 2000 });
         }

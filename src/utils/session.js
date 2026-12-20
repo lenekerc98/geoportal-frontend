@@ -1,5 +1,6 @@
 import Swal from 'sweetalert2';
 import { getOfflinePrediosCount, clearOfflinePredios } from '../services/offlineDB';
+import { clearAllTemporalLayers } from './indexedDB';
 
 // Claves de localStorage ligadas al usuario/sesión (las preferencias de UI como el tema NO se borran)
 export const USER_SESSION_KEYS = [
@@ -107,6 +108,12 @@ export async function performLogout() {
     await clearOfflinePredios();
   } catch (e) {
     console.warn('No se pudieron borrar los predios offline:', e);
+  }
+
+  try {
+    await clearAllTemporalLayers();
+  } catch (e) {
+    console.warn('No se pudieron borrar las capas temporales locales:', e);
   }
 
   clearSessionKeys();

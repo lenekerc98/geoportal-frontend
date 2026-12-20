@@ -16,25 +16,33 @@ const DEV_API_HOSTS = ['http://localhost:8000', 'http://127.0.0.1:8000'];
 
 function cspPlugin() {
   let apiOrigin = '';
+  let includeDevHosts = false;
   return {
     name: 'catastro-csp',
     apply: 'build',
     configResolved(config) {
       try {
         const raw = config.env?.VITE_API_URL;
-        if (raw) apiOrigin = new URL(raw).origin;
+        if (raw) {
+          apiOrigin = new URL(raw).origin;
+          includeDevHosts = /localhost|127\.0\.0\.1/i.test(apiOrigin);
+        } else {
+          includeDevHosts = true;
+        }
       } catch {
         apiOrigin = '';
+        includeDevHosts = true;
       }
     },
     transformIndexHtml(html) {
+      const devHosts = includeDevHosts ? DEV_API_HOSTS : [];
       const csp = [
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' data: https://fonts.gstatic.com",
-        `img-src 'self' data: blob: https: ${DEV_API_HOSTS.join(' ')}`,
-        ['connect-src', "'self'", apiOrigin, ...DEV_API_HOSTS, ...TILE_HOSTS, 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'].filter(Boolean).join(' '),
+        ['img-src', "'self'", 'data:', 'blob:', 'https:', ...devHosts].filter(Boolean).join(' '),
+        ['connect-src', "'self'", apiOrigin, ...devHosts, ...TILE_HOSTS, 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'].filter(Boolean).join(' '),
         "worker-src 'self' blob:",
         "manifest-src 'self'",
         "frame-src 'self' blob:",

@@ -579,6 +579,17 @@
   background-color: transparent;
 }
 
+/* Etiqueta central arrastrable (el mapa tiene pointer-events: none) */
+.report-body .leaflet-container .center-predio-info-drag {
+  pointer-events: auto !important;
+  cursor: move;
+  outline: 1px dashed rgba(37, 99, 235, 0.45);
+  outline-offset: 2px;
+}
+@media print {
+  .report-body .leaflet-container .center-predio-info-drag { outline: none; }
+}
+
 .lindero-label {
   font-family: 'Inter', sans-serif;
   font-size: 10px;

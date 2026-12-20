@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { login } from '../../services/authService';
 import { safeDecodeJwt } from '../../services/api';
+import { clearApiCaches } from '../../utils/session';
+import { clearAllTemporalLayers } from '../../utils/indexedDB';
 import { Map, Lock, User, Loader2 } from 'lucide-react';
 
 export default function Login() {
@@ -29,7 +31,18 @@ export default function Login() {
     setLoading(true);
 
     try {
+      const prevUser = localStorage.getItem('catastro_username') || '';
       const data = await login(username, password);
+      const nextPayload = safeDecodeJwt(data.access_token) || {};
+      const nextUser = String(nextPayload.sub || username || '').trim().toLowerCase();
+      // Si inicia sesión un usuario distinto en este navegador, purgar caché Workbox y capas temporales previas
+      await clearApiCaches();
+      if (prevUser && prevUser.trim().toLowerCase() !== nextUser) {
+        try { await clearAllTemporalLayers(); } catch { /* noop */ }
+        localStorage.removeItem('catastro_active_empresa');
+        localStorage.removeItem('catastro_active_proyecto');
+      }
+      localStorage.setItem('catastro_username', nextUser);
       localStorage.setItem('catastro_token', data.access_token);
       window.location.href = '/geoportal';
     } catch (err) {

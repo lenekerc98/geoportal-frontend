@@ -48,3 +48,14 @@ export async function deleteTemporalLayer(id) {
     request.onerror = (e) => reject(e.target.error);
   });
 }
+
+export async function clearAllTemporalLayers() {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.clear();
+    request.onsuccess = () => resolve();
+    request.onerror = (e) => reject(e.target.error);
+  });
+}
