@@ -2527,7 +2527,9 @@ export default function Geoportal() {
       intervalId = setInterval(async () => {
         try {
           await Promise.all(processingTasks.map(async (task) => {
-            const res = await fetch(`${API_URL}/api/gis/ortofotos/progreso/${task.id}`);
+            const res = await fetch(`${API_URL}/api/gis/ortofotos/progreso/${task.id}`, {
+              headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {}
+            });
             if (res.ok) {
               const data = await res.json();
               setActiveTasks(prev => prev.map(t => {
